@@ -10,9 +10,12 @@ fn main() {
         let mut cmd = String::new();
         io::stdin().read_line(&mut cmd).unwrap();
 
-        match cmd.trim() {
-            "exit" => process::exit(0),
-            cmd => println!("{}: command not found", cmd),
+        let mut tokens = cmd.trim().split(" ");
+
+        match tokens.next() {
+            Some("exit") => process::exit(0),
+            Some("echo") => println!("{}", tokens.collect::<Vec<&str>>().join(" ")),
+            cmd => println!("{}: command not found", cmd.unwrap()),
         }
     }
 }
