@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use std::io::{self, Write};
+use std::process;
 
 fn main() {
     loop {
@@ -8,6 +9,10 @@ fn main() {
 
         let mut cmd = String::new();
         io::stdin().read_line(&mut cmd).unwrap();
+
+        if cmd.trim() == "exit" {
+            process::exit(1)
+        }
 
         println!("{}: command not found", cmd.trim());
     }
