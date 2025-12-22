@@ -8,5 +8,5 @@ fn main() {
     let mut cmd = String::new();
     io::stdin().read_line(&mut cmd).unwrap();
 
-    println!("{} : command not found", cmd.trim());
+    println!("{}: command not found", cmd.trim());
 }
