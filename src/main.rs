@@ -10,10 +10,9 @@ fn main() {
         let mut cmd = String::new();
         io::stdin().read_line(&mut cmd).unwrap();
 
-        if cmd.trim() == "exit" {
-            process::exit(0)
+        match cmd.trim() {
+            "exit" => process::exit(0),
+            cmd => println!("{}: command not found", cmd),
         }
-
-        println!("{}: command not found", cmd.trim());
     }
 }
