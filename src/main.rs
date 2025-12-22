@@ -11,7 +11,7 @@ fn main() {
         io::stdin().read_line(&mut cmd).unwrap();
 
         if cmd.trim() == "exit" {
-            process::exit(1)
+            process::exit(0)
         }
 
         println!("{}: command not found", cmd.trim());
