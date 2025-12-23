@@ -4,8 +4,8 @@ use std::io::{self, Write};
 use std::{
     env, fs,
     os::unix::fs::PermissionsExt,
-    path::{self, Path, MAIN_SEPARATOR_STR},
-    process,
+    path::{self, Path},
+    process::{self, Command},
 };
 
 fn main() {
@@ -19,65 +19,82 @@ fn main() {
         let mut tokens = cmd.trim().split(" ");
 
         match builtin_cmd(tokens.next()) {
-            Some(CmdType::Exit) => process::exit(0),
-            Some(CmdType::Echo) => println!("{}", tokens.collect::<Vec<&str>>().join(" ")),
-            Some(CmdType::Type) => match builtin_cmd(tokens.next()) {
-                Some(CmdType::Unknown(v)) => match os_path_cmd(v) {
-                    Some(os_path) => println!("{} is {}", v, os_path),
+            Some(BuiltInCmd::Exit) => process::exit(0),
+            Some(BuiltInCmd::Echo) => println!("{}", tokens.collect::<Vec<&str>>().join(" ")),
+            Some(BuiltInCmd::Type) => match builtin_cmd(tokens.next()) {
+                Some(BuiltInCmd::Unknown(v)) => match cmd_os_path(v) {
+                    Some(cmd_os_path) => println!(
+                        "{} is {}{}{}",
+                        v,
+                        cmd_os_path.path,
+                        path::MAIN_SEPARATOR_STR,
+                        cmd_os_path.command
+                    ),
                     None => println!("{} not found", v),
                 },
                 Some(v) => println!("{} is a shell builtin", v),
                 None => println!(),
             },
-            Some(CmdType::Unknown(v)) => println!("{}: command not found", v),
-
+            Some(BuiltInCmd::Unknown(v)) => match cmd_os_path(v) {
+                Some(cmd_os_path) => exec(cmd_os_path, tokens.collect()),
+                None => println!("{}: command not found", v),
+            },
             None => panic!(),
         }
     }
 }
 
-enum CmdType<'a> {
+enum BuiltInCmd<'a> {
     Exit,
     Echo,
     Type,
     Unknown(&'a str),
 }
 
-impl fmt::Display for CmdType<'_> {
+impl fmt::Display for BuiltInCmd<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CmdType::Echo => write!(f, "echo"),
-            CmdType::Exit => write!(f, "exit"),
-            CmdType::Type => write!(f, "type"),
-            CmdType::Unknown(_) => write!(f, "unknown"),
+            BuiltInCmd::Echo => write!(f, "echo"),
+            BuiltInCmd::Exit => write!(f, "exit"),
+            BuiltInCmd::Type => write!(f, "type"),
+            BuiltInCmd::Unknown(_) => write!(f, "unknown"),
         }
     }
 }
 
-fn builtin_cmd(cmd: Option<&str>) -> Option<CmdType<'_>> {
+fn builtin_cmd(cmd: Option<&str>) -> Option<BuiltInCmd<'_>> {
     match cmd {
         Some(v) => match v {
-            "exit" => Some(CmdType::Exit),
-            "echo" => Some(CmdType::Echo),
-            "type" => Some(CmdType::Type),
-            v => Some(CmdType::Unknown(v)),
+            "exit" => Some(BuiltInCmd::Exit),
+            "echo" => Some(BuiltInCmd::Echo),
+            "type" => Some(BuiltInCmd::Type),
+            v => Some(BuiltInCmd::Unknown(v)),
         },
         _ => None,
     }
 }
 
-fn os_path_cmd(cmd: &str) -> Option<String> {
+struct CmdOsPath<'a> {
+    command: &'a str,
+    path: String,
+}
+
+fn cmd_os_path<'a>(cmd: &'a str) -> Option<CmdOsPath<'a>> {
     match env::var("PATH") {
         Ok(path) => env::split_paths(&path).find_map(|p| {
-            let cmd_path_str = format!("{}{}{}", p.display(), path::MAIN_SEPARATOR_STR, cmd);
+            let path_str = format!("{}", p.display());
+            let cmd_path_str = format!("{}{}{}", path_str, path::MAIN_SEPARATOR_STR, cmd);
             let cmd_path = Path::new(&cmd_path_str);
             if cmd_path.try_exists().unwrap_or(false) && is_executable(cmd_path) {
-                Some(cmd_path_str)
+                Some(CmdOsPath {
+                    command: cmd,
+                    path: path_str,
+                })
             } else {
                 None
             }
         }),
-        Err(e) => None,
+        Err(_) => None,
     }
 }
 
@@ -88,5 +105,17 @@ fn is_executable(path: &Path) -> bool {
         (mode & 73) != 0 //001 001 001
     } else {
         false
+    }
+}
+
+fn exec(cmd: CmdOsPath, args: Vec<&str>) {
+    let output = Command::new(cmd.command)
+        .args(args)
+        .output()
+        .expect("Command execution failed");
+    if output.status.success() {
+        print!("{}", String::from_utf8_lossy(&output.stdout))
+    } else {
+        eprint!("{}", String::from_utf8_lossy(&output.stderr))
     }
 }
