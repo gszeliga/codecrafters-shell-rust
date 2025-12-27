@@ -21,28 +21,31 @@ fn main() {
         match BuiltInCmd::from(tokens.next()) {
             Some(BuiltInCmd::Exit) => process::exit(0),
             Some(BuiltInCmd::Echo) => println!("{}", tokens.collect::<Vec<&str>>().join(" ")),
-            Some(BuiltInCmd::PWd) => {
+            Some(BuiltInCmd::Pwd) => {
                 if let Ok(pwd) = env::current_dir() {
                     println!("{}", pwd.display())
                 }
             }
+            Some(BuiltInCmd::Cd) => {
+                if let Some(path) = tokens.next().map(Path::new) {
+                    if path.try_exists().unwrap_or(false) {
+                        env::set_current_dir(path).expect("Failed to set current dir")
+                    } else {
+                        println!("cd: {}: No such file or directory", path.display())
+                    }
+                }
+            }
             Some(BuiltInCmd::Type) => match BuiltInCmd::from(tokens.next()) {
-                Some(BuiltInCmd::Unknown(v)) => match CmdOsPath::from(v) {
-                    Some(cmd_os_path) => println!(
-                        "{} is {}{}{}",
-                        v,
-                        cmd_os_path.path,
-                        path::MAIN_SEPARATOR_STR,
-                        cmd_os_path.command
-                    ),
-                    None => println!("{} not found", v),
+                Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
+                    Some(os_cmd) => println!("{} is {}", cmd, os_cmd.as_string()),
+                    None => println!("{} not found", cmd),
                 },
                 Some(v) => println!("{} is a shell builtin", v),
                 None => println!(),
             },
-            Some(BuiltInCmd::Unknown(v)) => match CmdOsPath::from(v) {
-                Some(cmd_os_path) => cmd_os_path.exec(tokens.collect()),
-                None => println!("{}: command not found", v),
+            Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
+                Some(os_cmd) => os_cmd.exec(tokens.collect()),
+                None => println!("{}: command not found", cmd),
             },
             None => panic!(),
         }
@@ -53,7 +56,8 @@ enum BuiltInCmd<'a> {
     Exit,
     Echo,
     Type,
-    PWd,
+    Pwd,
+    Cd,
     Unknown(&'a str),
 }
 
@@ -63,7 +67,8 @@ impl fmt::Display for BuiltInCmd<'_> {
             BuiltInCmd::Echo => write!(f, "echo"),
             BuiltInCmd::Exit => write!(f, "exit"),
             BuiltInCmd::Type => write!(f, "type"),
-            BuiltInCmd::PWd => write!(f, "pwd"),
+            BuiltInCmd::Pwd => write!(f, "pwd"),
+            BuiltInCmd::Cd => write!(f, "cd"),
             BuiltInCmd::Unknown(_) => write!(f, "unknown"),
         }
     }
@@ -72,12 +77,13 @@ impl fmt::Display for BuiltInCmd<'_> {
 impl<'a> BuiltInCmd<'a> {
     fn from(cmd: Option<&'a str>) -> Option<Self> {
         match cmd {
-            Some(v) => match v {
+            Some(cmd) => match cmd {
                 "exit" => Some(BuiltInCmd::Exit),
                 "echo" => Some(BuiltInCmd::Echo),
                 "type" => Some(BuiltInCmd::Type),
-                "pwd" => Some(BuiltInCmd::PWd),
-                v => Some(BuiltInCmd::Unknown(v)),
+                "pwd" => Some(BuiltInCmd::Pwd),
+                "cd" => Some(BuiltInCmd::Cd),
+                _ => Some(BuiltInCmd::Unknown(cmd)),
             },
             _ => None,
         }
@@ -85,12 +91,12 @@ impl<'a> BuiltInCmd<'a> {
 }
 
 #[derive(Debug)]
-struct CmdOsPath<'a> {
+struct OsCmd<'a> {
     command: &'a str,
     path: String,
 }
 
-impl<'a> CmdOsPath<'a> {
+impl<'a> OsCmd<'a> {
     fn exec(&self, args: Vec<&'a str>) {
         let output = Command::new(self.command)
             .args(args)
@@ -103,14 +109,18 @@ impl<'a> CmdOsPath<'a> {
         }
     }
 
+    fn as_string(&self) -> String {
+        format!("{}{}{}", self.path, path::MAIN_SEPARATOR_STR, self.command)
+    }
+
     fn from(cmd: &'a str) -> Option<Self> {
         match env::var("PATH") {
             Ok(path) => env::split_paths(&path).find_map(|p| {
                 let path_str = format!("{}", p.display());
                 let cmd_path_str = format!("{}{}{}", path_str, path::MAIN_SEPARATOR_STR, cmd);
                 let cmd_path = Path::new(&cmd_path_str);
-                if cmd_path.try_exists().unwrap_or(false) && is_executable(cmd_path) {
-                    Some(CmdOsPath {
+                if cmd_path.try_exists().unwrap_or(false) && Self::is_executable(cmd_path) {
+                    Some(OsCmd {
                         command: cmd,
                         path: path_str,
                     })
@@ -121,14 +131,14 @@ impl<'a> CmdOsPath<'a> {
             Err(_) => None,
         }
     }
-}
 
-fn is_executable(path: &Path) -> bool {
-    if let Ok(metadata) = fs::metadata(path) {
-        let mode = metadata.permissions().mode();
-        // Check if any execute bit is set (owner, group, or other)
-        (mode & 73) != 0 //001 001 001
-    } else {
-        false
+    fn is_executable(path: &Path) -> bool {
+        if let Ok(metadata) = fs::metadata(path) {
+            let mode = metadata.permissions().mode();
+            // Check if any execute bit is set (owner, group, or other)
+            (mode & 73) != 0 //001 001 001
+        } else {
+            false
+        }
     }
 }
