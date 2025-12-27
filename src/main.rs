@@ -99,7 +99,9 @@ impl<'a> BuiltInCmd<'a> {
 
     fn handle_cd(tokens: Vec<&str>) {
         if let Some(path) = tokens.first().map(Path::new) {
-            if path.try_exists().unwrap_or(false) {
+            if path.eq("~") && let Ok(home) = env::var("HOME") {
+                env::set_current_dir(home).expect("Failed to set home")
+            } else if path.try_exists().unwrap_or(false) {
                 env::set_current_dir(path).expect("Failed to set current dir")
             } else {
                 println!("cd: {}: No such file or directory", path.display())
@@ -113,7 +115,7 @@ impl<'a> BuiltInCmd<'a> {
                 Some(os_cmd) => println!("{} is {}", cmd, os_cmd.as_string()),
                 None => println!("{} not found", cmd),
             },
-            Some(v) => println!("{} is a shell builtin", v),
+            Some(cmd) => println!("{} is a shell builtin", cmd),
             None => println!(),
         }
     }
