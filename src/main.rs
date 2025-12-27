@@ -16,40 +16,21 @@ fn main() {
         let mut cmd = String::new();
         io::stdin().read_line(&mut cmd).unwrap();
 
-        let mut tokens = cmd.trim().split(" ");
+        let mut tokens = cmd.trim().split_ascii_whitespace();
 
         match BuiltInCmd::from(tokens.next()) {
-            Some(BuiltInCmd::Exit) => process::exit(0),
-            Some(BuiltInCmd::Echo) => println!("{}", tokens.collect::<Vec<&str>>().join(" ")),
-            Some(BuiltInCmd::Pwd) => {
-                if let Ok(pwd) = env::current_dir() {
-                    println!("{}", pwd.display())
-                }
-            }
-            Some(BuiltInCmd::Cd) => {
-                if let Some(path) = tokens.next().map(Path::new) {
-                    if path.try_exists().unwrap_or(false) {
-                        env::set_current_dir(path).expect("Failed to set current dir")
-                    } else {
-                        println!("cd: {}: No such file or directory", path.display())
-                    }
-                }
-            }
-            Some(BuiltInCmd::Type) => match BuiltInCmd::from(tokens.next()) {
-                Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
-                    Some(os_cmd) => println!("{} is {}", cmd, os_cmd.as_string()),
-                    None => println!("{} not found", cmd),
-                },
-                Some(v) => println!("{} is a shell builtin", v),
-                None => println!(),
-            },
             Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
                 Some(os_cmd) => os_cmd.exec(tokens.collect()),
                 None => println!("{}: command not found", cmd),
             },
+            Some(cmd) => cmd.handler()(tokens.collect()),
             None => panic!(),
         }
     }
+}
+
+trait BuiltInCmdHandler {
+    fn handler(&self) -> fn(Vec<&str>) -> ();
 }
 
 enum BuiltInCmd<'a> {
@@ -59,6 +40,19 @@ enum BuiltInCmd<'a> {
     Pwd,
     Cd,
     Unknown(&'a str),
+}
+
+impl BuiltInCmdHandler for BuiltInCmd<'_> {
+    fn handler(&self) -> fn(Vec<&str>) -> () {
+        match self {
+            BuiltInCmd::Exit => BuiltInCmd::handle_exit,
+            BuiltInCmd::Echo => BuiltInCmd::handle_echo,
+            BuiltInCmd::Pwd => BuiltInCmd::handle_pwd,
+            BuiltInCmd::Cd => BuiltInCmd::handle_cd,
+            BuiltInCmd::Type => BuiltInCmd::handle_type,
+            _ => panic!("Undefined handler"),
+        }
+    }
 }
 
 impl fmt::Display for BuiltInCmd<'_> {
@@ -86,6 +80,41 @@ impl<'a> BuiltInCmd<'a> {
                 _ => Some(BuiltInCmd::Unknown(cmd)),
             },
             _ => None,
+        }
+    }
+
+    fn handle_exit(_: Vec<&str>) {
+        process::exit(0)
+    }
+
+    fn handle_echo(tokens: Vec<&str>) {
+        println!("{}", tokens.join(" "))
+    }
+
+    fn handle_pwd(_: Vec<&str>) {
+        if let Ok(pwd) = env::current_dir() {
+            println!("{}", pwd.display())
+        }
+    }
+
+    fn handle_cd(tokens: Vec<&str>) {
+        if let Some(path) = tokens.first().map(Path::new) {
+            if path.try_exists().unwrap_or(false) {
+                env::set_current_dir(path).expect("Failed to set current dir")
+            } else {
+                println!("cd: {}: No such file or directory", path.display())
+            }
+        }
+    }
+
+    fn handle_type(tokens: Vec<&str>) {
+        match BuiltInCmd::from(tokens.first().map(|v| &**v)) {
+            Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
+                Some(os_cmd) => println!("{} is {}", cmd, os_cmd.as_string()),
+                None => println!("{} not found", cmd),
+            },
+            Some(v) => println!("{} is a shell builtin", v),
+            None => println!(),
         }
     }
 }
