@@ -16,34 +16,75 @@ fn main() {
         let mut cmd = String::new();
         io::stdin().read_line(&mut cmd).unwrap();
 
-        let mut tokens = cmd.trim().split_ascii_whitespace();
+        let mut tokenizer = Tokenizer {
+            source: cmd.trim(),
+            pos: 0,
+        };
 
-        match BuiltInCmd::from(tokens.next()) {
-            Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
-                Some(os_cmd) => os_cmd.exec(tokens.collect()),
+        match BuiltInCmd::from(tokenizer.next()) {
+            Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(&cmd) {
+                Some(os_cmd) => os_cmd.exec(tokenizer.collect()),
                 None => println!("{}: command not found", cmd),
             },
-            Some(cmd) => cmd.handler()(tokens.collect()),
+            Some(cmd) => cmd.handler()(tokenizer.collect()),
             None => panic!(),
         }
     }
 }
 
-trait BuiltInCmdHandler {
-    fn handler(&self) -> fn(Vec<&str>) -> ();
+struct Tokenizer<'a> {
+    source: &'a str,
+    pos: usize,
 }
 
-enum BuiltInCmd<'a> {
+impl<'a> Iterator for Tokenizer<'a> {
+    type Item = String;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut token: String = "".to_string();
+        let mut quoted: usize = 0;
+        let mut spaces: usize = 0;
+
+        for (idx, c) in self.source.chars().enumerate().skip(self.pos) {
+            if spaces > 0 && c != ' ' && quoted.is_multiple_of(2) {
+                //println!("break={}", token);
+                break;
+            } else if c == ' ' && quoted.is_multiple_of(2) {
+                spaces += 1;
+                //println!("spaces={}", token);
+            } else if c != '\'' {
+                token.push(c);
+                //println!("append={}", token);
+            } else if c == '\'' {
+                quoted += 1;
+                //println!("quoted={}", token);
+            }
+            self.pos = idx + 1;
+        }
+
+        if token.is_empty() {
+            None
+        } else {
+            Some(token)
+        }
+    }
+}
+
+trait BuiltInCmdHandler {
+    fn handler(&self) -> fn(Vec<String>) -> ();
+}
+
+enum BuiltInCmd {
     Exit,
     Echo,
     Type,
     Pwd,
     Cd,
-    Unknown(&'a str),
+    Unknown(String),
 }
 
-impl BuiltInCmdHandler for BuiltInCmd<'_> {
-    fn handler(&self) -> fn(Vec<&str>) -> () {
+impl BuiltInCmdHandler for BuiltInCmd {
+    fn handler(&self) -> fn(Vec<String>) -> () {
         match self {
             BuiltInCmd::Exit => BuiltInCmd::handle_exit,
             BuiltInCmd::Echo => BuiltInCmd::handle_echo,
@@ -55,7 +96,7 @@ impl BuiltInCmdHandler for BuiltInCmd<'_> {
     }
 }
 
-impl fmt::Display for BuiltInCmd<'_> {
+impl fmt::Display for BuiltInCmd {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BuiltInCmd::Echo => write!(f, "echo"),
@@ -68,50 +109,50 @@ impl fmt::Display for BuiltInCmd<'_> {
     }
 }
 
-impl<'a> BuiltInCmd<'a> {
-    fn from(cmd: Option<&'a str>) -> Option<Self> {
+impl<'a> BuiltInCmd {
+    fn from(cmd: Option<String>) -> Option<Self> {
         match cmd {
-            Some(cmd) => match cmd {
+            Some(s) => match s.as_str() {
                 "exit" => Some(BuiltInCmd::Exit),
                 "echo" => Some(BuiltInCmd::Echo),
                 "type" => Some(BuiltInCmd::Type),
                 "pwd" => Some(BuiltInCmd::Pwd),
                 "cd" => Some(BuiltInCmd::Cd),
-                _ => Some(BuiltInCmd::Unknown(cmd)),
+                _ => Some(BuiltInCmd::Unknown(s)),
             },
             _ => None,
         }
     }
 
-    fn handle_exit(_: Vec<&str>) {
+    fn handle_exit(_: Vec<String>) {
         process::exit(0)
     }
 
-    fn handle_echo(tokens: Vec<&str>) {
+    fn handle_echo(tokens: Vec<String>) {
         println!("{}", tokens.join(" "))
     }
 
-    fn handle_pwd(_: Vec<&str>) {
+    fn handle_pwd(_: Vec<String>) {
         if let Ok(pwd) = env::current_dir() {
             println!("{}", pwd.display())
         }
     }
 
-    fn handle_cd(tokens: Vec<&str>) {
+    fn handle_cd(tokens: Vec<String>) {
         if let Some(path) = tokens.first().map(Path::new) {
-            if path.eq("~") && let Ok(home) = env::var("HOME") {
+            if path.eq("~") && let Some(home) = env::home_dir() {
                 env::set_current_dir(home).expect("Failed to set home")
             } else if path.try_exists().unwrap_or(false) {
-                env::set_current_dir(path).expect("Failed to set current dir")
+                env::set_current_dir(path).expect("Failed to set current directory")
             } else {
                 println!("cd: {}: No such file or directory", path.display())
             }
         }
     }
 
-    fn handle_type(tokens: Vec<&str>) {
-        match BuiltInCmd::from(tokens.first().map(|v| &**v)) {
-            Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
+    fn handle_type(tokens: Vec<String>) {
+        match BuiltInCmd::from(tokens.first().map(|v| (**v).to_string())) {
+            Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(&cmd) {
                 Some(os_cmd) => println!("{} is {}", cmd, os_cmd.as_string()),
                 None => println!("{} not found", cmd),
             },
@@ -128,7 +169,7 @@ struct OsCmd<'a> {
 }
 
 impl<'a> OsCmd<'a> {
-    fn exec(&self, args: Vec<&'a str>) {
+    fn exec(&self, args: Vec<String>) {
         let output = Command::new(self.command)
             .args(args)
             .output()
