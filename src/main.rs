@@ -42,22 +42,35 @@ impl<'a> Iterator for Tokenizer<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut token: String = "".to_string();
-        let mut quoted: usize = 0;
+        let mut single_quote: usize = 0;
+        let mut double_quote: usize = 0;
         let mut spaces: usize = 0;
 
         for (idx, c) in self.source.chars().enumerate().skip(self.pos) {
-            if spaces > 0 && c != ' ' && quoted.is_multiple_of(2) {
+            if spaces > 0
+                && c != ' '
+                && single_quote.is_multiple_of(2)
+                && double_quote.is_multiple_of(2)
+            {
                 //println!("break={}", token);
                 break;
-            } else if c == ' ' && quoted.is_multiple_of(2) {
+            } else if c == ' ' && (single_quote.is_multiple_of(2) && double_quote.is_multiple_of(2))
+            {
                 spaces += 1;
                 //println!("spaces={}", token);
-            } else if c != '\'' {
+            } else if c != '\'' && c != '"' {
                 token.push(c);
                 //println!("append={}", token);
             } else if c == '\'' {
-                quoted += 1;
-                //println!("quoted={}", token);
+                if double_quote.is_multiple_of(2) {
+                    single_quote += 1;
+                } else {
+                    token.push(c);
+                }
+                //println!("single-quoted={}", token);
+            } else if c == '"' {
+                double_quote += 1;
+                //println!("double-quoted={}", token);
             }
             self.pos = idx + 1;
         }
