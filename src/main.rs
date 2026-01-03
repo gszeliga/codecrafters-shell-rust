@@ -45,27 +45,42 @@ impl<'a> Iterator for Tokenizer<'a> {
         let mut single_quotes: usize = 0;
         let mut double_quotes: usize = 0;
         let mut spaces: usize = 0;
+        let mut escaping_pending = false;
 
         for (idx, c) in self.source.chars().enumerate().skip(self.pos) {
             let single_quotes_balanced = single_quotes.is_multiple_of(2);
             let double_quotes_balanced = double_quotes.is_multiple_of(2);
+            let quotes_balanced = single_quotes_balanced && double_quotes_balanced;
 
-            if spaces > 0 && c != ' ' && single_quotes_balanced && double_quotes_balanced {
+            // if we got a non-space char with at least a single space collapsed in a balanced quote scenario, then we have a token
+            if spaces > 0 && c != ' ' && quotes_balanced {
                 //println!("break={}", token);
                 break;
             }
 
-            match c {
-                ' ' if single_quotes_balanced && double_quotes_balanced => spaces += 1,
-                '\'' => {
-                    if double_quotes_balanced {
-                        single_quotes += 1;
-                    } else {
-                        token.push(c);
+            if escaping_pending {
+                token.push(c);
+                escaping_pending = false;
+            } else {
+                match c {
+                    '\\' => {
+                        if double_quotes_balanced {
+                            escaping_pending = true // next char needs escaping
+                        } else {
+                            token.push(c); // otherwise we gotta preserve the backslash for further escaping
+                        }
                     }
+                    ' ' if quotes_balanced => spaces += 1, // space collapsing
+                    '\'' => {
+                        if double_quotes_balanced {
+                            single_quotes += 1;
+                        } else {
+                            token.push(c);
+                        }
+                    }
+                    '"' => double_quotes += 1,
+                    _ => token.push(c),
                 }
-                '"' => double_quotes += 1,
-                _ => token.push(c),
             }
 
             self.pos = idx + 1;
