@@ -64,7 +64,7 @@ impl<'a> Iterator for Tokenizer<'a> {
             } else {
                 match c {
                     '\\' => {
-                        if double_quotes_balanced {
+                        if quotes_balanced {
                             escaping_pending = true // next char needs escaping
                         } else {
                             token.push(c); // otherwise we gotta preserve the backslash for further escaping
@@ -78,7 +78,13 @@ impl<'a> Iterator for Tokenizer<'a> {
                             token.push(c);
                         }
                     }
-                    '"' => double_quotes += 1,
+                    '"' => {
+                        if single_quotes_balanced {
+                            double_quotes += 1
+                        } else {
+                            token.push(c);
+                        }
+                    }
                     _ => token.push(c),
                 }
             }
