@@ -42,36 +42,32 @@ impl<'a> Iterator for Tokenizer<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut token: String = "".to_string();
-        let mut single_quote: usize = 0;
-        let mut double_quote: usize = 0;
+        let mut single_quotes: usize = 0;
+        let mut double_quotes: usize = 0;
         let mut spaces: usize = 0;
 
         for (idx, c) in self.source.chars().enumerate().skip(self.pos) {
-            if spaces > 0
-                && c != ' '
-                && single_quote.is_multiple_of(2)
-                && double_quote.is_multiple_of(2)
-            {
+            let single_quotes_balanced = single_quotes.is_multiple_of(2);
+            let double_quotes_balanced = double_quotes.is_multiple_of(2);
+
+            if spaces > 0 && c != ' ' && single_quotes_balanced && double_quotes_balanced {
                 //println!("break={}", token);
                 break;
-            } else if c == ' ' && (single_quote.is_multiple_of(2) && double_quote.is_multiple_of(2))
-            {
-                spaces += 1;
-                //println!("spaces={}", token);
-            } else if c != '\'' && c != '"' {
-                token.push(c);
-                //println!("append={}", token);
-            } else if c == '\'' {
-                if double_quote.is_multiple_of(2) {
-                    single_quote += 1;
-                } else {
-                    token.push(c);
-                }
-                //println!("single-quoted={}", token);
-            } else if c == '"' {
-                double_quote += 1;
-                //println!("double-quoted={}", token);
             }
+
+            match c {
+                ' ' if single_quotes_balanced && double_quotes_balanced => spaces += 1,
+                '\'' => {
+                    if double_quotes_balanced {
+                        single_quotes += 1;
+                    } else {
+                        token.push(c);
+                    }
+                }
+                '"' => double_quotes += 1,
+                _ => token.push(c),
+            }
+
             self.pos = idx + 1;
         }
 
