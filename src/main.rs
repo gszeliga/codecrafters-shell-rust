@@ -37,6 +37,14 @@ struct Tokenizer<'a> {
     pos: usize,
 }
 
+static SPECIAL_CHARS: [char; 2] = ['\\', '"'];
+
+enum TokenStatus {
+    Escape,
+    PushNext,
+    EvalNext,
+}
+
 impl<'a> Iterator for Tokenizer<'a> {
     type Item = String;
 
@@ -45,7 +53,7 @@ impl<'a> Iterator for Tokenizer<'a> {
         let mut single_quotes: usize = 0;
         let mut double_quotes: usize = 0;
         let mut spaces: usize = 0;
-        let mut escaping_pending = false;
+        let mut state = TokenStatus::EvalNext;
 
         for (idx, c) in self.source.chars().enumerate().skip(self.pos) {
             let single_quotes_balanced = single_quotes.is_multiple_of(2);
@@ -58,34 +66,53 @@ impl<'a> Iterator for Tokenizer<'a> {
                 break;
             }
 
-            if escaping_pending {
-                token.push(c);
-                escaping_pending = false;
-            } else {
-                match c {
-                    '\\' => {
-                        if quotes_balanced {
-                            escaping_pending = true // next char needs escaping
-                        } else {
-                            token.push(c); // otherwise we gotta preserve the backslash for further escaping
-                        }
+            match state {
+                TokenStatus::Escape => {
+                    if SPECIAL_CHARS.contains(&c) {
+                        // if it's a specialized char, then we escape it
+                        token.push(c);
+                    } else {
+                        // otherwise we keep the whole stream literally
+                        token.push('\\');
+                        token.push(c);
                     }
-                    ' ' if quotes_balanced => spaces += 1, // space collapsing
-                    '\'' => {
-                        if double_quotes_balanced {
-                            single_quotes += 1;
-                        } else {
-                            token.push(c);
+                    state = TokenStatus::EvalNext;
+                }
+                TokenStatus::PushNext => {
+                    token.push(c);
+                    state = TokenStatus::EvalNext;
+                }
+                TokenStatus::EvalNext => {
+                    match c {
+                        '\\' => {
+                            // escaping only applies within double quotes
+                            if !double_quotes_balanced {
+                                state = TokenStatus::Escape;
+                            } else if quotes_balanced {
+                                // otherwise, if all quoting is balanced, we just push the next char
+                                state = TokenStatus::PushNext;
+                            } else {
+                                // in case of unbalanced single quote, we just publish the current char
+                                token.push(c);
+                            }
                         }
-                    }
-                    '"' => {
-                        if single_quotes_balanced {
-                            double_quotes += 1
-                        } else {
-                            token.push(c);
+                        ' ' if quotes_balanced => spaces += 1, // space collapsing
+                        '\'' => {
+                            if double_quotes_balanced {
+                                single_quotes += 1;
+                            } else {
+                                token.push(c);
+                            }
                         }
+                        '"' => {
+                            if single_quotes_balanced {
+                                double_quotes += 1
+                            } else {
+                                token.push(c);
+                            }
+                        }
+                        _ => token.push(c),
                     }
-                    _ => token.push(c),
                 }
             }
 
