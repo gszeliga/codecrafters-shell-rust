@@ -27,37 +27,7 @@ fn main() {
             tokens: (&mut tokenizer).peekable(),
         };
 
-        let output: Option<CmdOutput> = cmds.fold(None, |output, cmd_chunk| {
-            let mut tokens = cmd_chunk.tokens.iter();
-
-            match cmd_chunk.cmd_type {
-                CmdChunkType::CmdExec => match BuiltInCmd::from(tokens.next()) {
-                    Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
-                        Some(os_cmd) => Some(os_cmd.exec(tokens.collect())),
-                        None => Some(CmdOutput::stderr(
-                            format!("{}: command not found", cmd).into_bytes(),
-                        )),
-                    },
-                    Some(cmd) => Some(cmd.handler()(tokens.collect())),
-                    _ => None,
-                },
-                CmdChunkType::Redirect => {
-                    if let Some(file) = tokens.next() {
-                        let mut redirect_file =
-                            File::create((*file).to_string()).expect("creation failed");
-                        if let Some(result) = output {
-                            if !result.stdout.is_empty() {
-                                let _write_result = redirect_file.write_all(&result.stdout);
-                            }
-
-                            result.print_stderr();
-                        }
-                    }
-
-                    None
-                }
-            }
-        });
+        let output: Option<CmdOutput> = cmds.fold(None, |output, chunk| chunk.handle(output));
 
         if let Some(cmd) = output {
             cmd.print_stdout();
@@ -70,33 +40,102 @@ struct CommandChunks<'a> {
     tokens: Peekable<&'a mut Tokenizer<'a>>,
 }
 
-struct CmdChunk {
-    cmd_type: CmdChunkType,
-    tokens: Vec<String>,
+#[derive(PartialEq)]
+enum CmdChunk {
+    CmdExec(Vec<String>),
+    StdoutRedirect(Vec<String>),
+    StderrRedirect(Vec<String>),
 }
 
-#[derive(PartialEq)]
-enum CmdChunkType {
-    CmdExec,
-    Redirect,
+impl CmdChunk {
+    fn exec(tokens: Vec<String>) -> CmdChunk {
+        CmdChunk::CmdExec(tokens)
+    }
+
+    fn stdout_redirect(tokens: Vec<String>) -> CmdChunk {
+        CmdChunk::StdoutRedirect(tokens)
+    }
+
+    fn stderr_redirect(tokens: Vec<String>) -> CmdChunk {
+        CmdChunk::StderrRedirect(tokens)
+    }
+
+    fn handle(&self, output: Option<CmdOutput>) -> Option<CmdOutput> {
+        match &self {
+            CmdChunk::CmdExec(tokens) => CmdChunk::handle_exec(tokens, output),
+            CmdChunk::StdoutRedirect(tokens) => CmdChunk::handle_stdout_redirect(tokens, output),
+            CmdChunk::StderrRedirect(tokens) => CmdChunk::handle_stderr_redirect(tokens, output),
+        }
+    }
+
+    fn handle_exec(tokens: &[String], _output: Option<CmdOutput>) -> Option<CmdOutput> {
+        let mut tokens_it = tokens.iter();
+
+        match BuiltInCmd::from(tokens_it.next()) {
+            Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
+                Some(os_cmd) => Some(os_cmd.exec(tokens_it.collect())),
+                None => Some(CmdOutput::stderr(
+                    format!("{}: command not found", cmd).into_bytes(),
+                )),
+            },
+            Some(cmd) => Some(cmd.handler()(tokens_it.collect())),
+            _ => None,
+        }
+    }
+
+    fn handle_stdout_redirect(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
+        let mut tokens_it = tokens.iter();
+        if let Some(file) = tokens_it.next() {
+            let mut redirect_file = File::create((*file).clone()).expect("creation failed");
+            if let Some(result) = output {
+                if !result.stdout.is_empty() {
+                    let _write_result = redirect_file.write_all(&result.stdout);
+                }
+
+                result.print_stderr();
+            }
+        }
+
+        None
+    }
+
+    fn handle_stderr_redirect(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
+        let mut tokens_it = tokens.iter();
+        if let Some(file) = tokens_it.next() {
+            let mut redirect_file = File::create((*file).clone()).expect("creation failed");
+            if let Some(result) = output {
+                if !result.stderr.is_empty() {
+                    let _write_result = redirect_file.write_all(&result.stderr);
+                }
+
+                result.print_stdout();
+            }
+        }
+
+        None
+    }
 }
 
 const DEFAULT_REDIRECT: &str = ">";
 const STDOUT_REDIRECT: &str = "1>";
+const STDERR_REDIRECT: &str = "2>";
 
 impl<'a> Iterator for CommandChunks<'a> {
     type Item = CmdChunk;
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut cmd_tokens: Vec<String> = Vec::new();
-        let mut chunk_type = CmdChunkType::CmdExec;
+        let mut cmd_chunk_fn: fn(Vec<String>) -> CmdChunk = CmdChunk::exec;
 
         match self.tokens.next() {
             Some(cmd) if cmd.as_str() == DEFAULT_REDIRECT || cmd.as_str() == STDOUT_REDIRECT => {
-                chunk_type = CmdChunkType::Redirect;
+                cmd_chunk_fn = CmdChunk::stdout_redirect;
+            }
+            Some(cmd) if cmd.as_str() == STDERR_REDIRECT => {
+                cmd_chunk_fn = CmdChunk::stderr_redirect;
             }
             Some(cmd) => {
-                chunk_type = CmdChunkType::CmdExec;
+                cmd_chunk_fn = CmdChunk::exec;
                 cmd_tokens.push(cmd);
             }
             None => {}
@@ -104,7 +143,7 @@ impl<'a> Iterator for CommandChunks<'a> {
 
         while let Some(token) = self.tokens.peek() {
             match token.as_str() {
-                DEFAULT_REDIRECT | STDOUT_REDIRECT => {
+                DEFAULT_REDIRECT | STDOUT_REDIRECT | STDERR_REDIRECT => {
                     break;
                 }
                 _ => {
@@ -116,10 +155,7 @@ impl<'a> Iterator for CommandChunks<'a> {
         if cmd_tokens.is_empty() {
             None
         } else {
-            Some(CmdChunk {
-                cmd_type: chunk_type,
-                tokens: cmd_tokens,
-            })
+            Some(cmd_chunk_fn(cmd_tokens))
         }
     }
 }
