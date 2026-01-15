@@ -48,6 +48,7 @@ enum CmdChunk {
     StdoutRedirect(Vec<String>),
     StderrRedirect(Vec<String>),
     StdoutAppend(Vec<String>),
+    StderrAppend(Vec<String>),
 }
 
 impl CmdChunk {
@@ -67,12 +68,17 @@ impl CmdChunk {
         CmdChunk::StdoutAppend(tokens)
     }
 
+    fn stderr_append(tokens: Vec<String>) -> CmdChunk {
+        CmdChunk::StderrAppend(tokens)
+    }
+
     fn handle(&self, output: Option<CmdOutput>) -> Option<CmdOutput> {
         match &self {
             CmdChunk::CmdExec(tokens) => CmdChunk::handle_exec(tokens, output),
             CmdChunk::StdoutRedirect(tokens) => CmdChunk::handle_stdout_redirect(tokens, output),
             CmdChunk::StderrRedirect(tokens) => CmdChunk::handle_stderr_redirect(tokens, output),
             CmdChunk::StdoutAppend(tokens) => CmdChunk::handle_stdout_append(tokens, output),
+            CmdChunk::StderrAppend(tokens) => CmdChunk::handle_stderr_append(tokens, output),
         }
     }
 
@@ -103,6 +109,42 @@ impl CmdChunk {
                 }
 
                 result.print_stderr();
+            }
+        }
+
+        None
+    }
+
+    fn handle_stderr_append(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
+        let mut tokens_it = tokens.iter();
+        if let Some(file) = tokens_it.next() {
+            let (mut append_file, exists) = match OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open((*file).clone())
+            {
+                Ok(file) => (file, false),
+                Err(_) => (
+                    OpenOptions::new()
+                        .append(true)
+                        .open((*file).clone())
+                        .unwrap(),
+                    true,
+                ),
+            };
+
+            if let Some(result) = output {
+                if !result.stderr.is_empty() {
+                    if append_file.metadata().unwrap().len() > 0 {
+                        let stderr = String::from_utf8_lossy(&result.stderr);
+                        if !stderr.ends_with("\n") {
+                            let _result = append_file.write(b"\n");
+                        }
+                    }
+                    let _write_result = append_file.write(&result.stderr);
+                }
+
+                result.print_stdout();
             }
         }
 
@@ -157,20 +199,15 @@ impl CmdChunk {
     }
 }
 
-const DEFAULT_REDIRECT: &str = ">";
-const STDOUT_REDIRECT: &str = "1>";
-const STDERR_REDIRECT: &str = "2>";
-const STDOUT_APPEND: &str = "1>>";
-const DEFAULT_APPEND: &str = ">>";
-
 static CMD_CHUNK_TYPES: LazyLock<HashMap<&str, fn(Vec<String>) -> CmdChunk>> =
     LazyLock::new(|| {
         let mut m: HashMap<&str, fn(Vec<String>) -> CmdChunk> = HashMap::new();
-        m.insert(DEFAULT_REDIRECT, CmdChunk::stdout_redirect);
-        m.insert(STDOUT_REDIRECT, CmdChunk::stdout_redirect);
-        m.insert(STDERR_REDIRECT, CmdChunk::stderr_redirect);
-        m.insert(DEFAULT_APPEND, CmdChunk::stdout_append);
-        m.insert(STDOUT_APPEND, CmdChunk::stdout_append);
+        m.insert(">", CmdChunk::stdout_redirect);
+        m.insert("1>", CmdChunk::stdout_redirect);
+        m.insert("2>", CmdChunk::stderr_redirect);
+        m.insert(">>", CmdChunk::stdout_append);
+        m.insert("1>>", CmdChunk::stdout_append);
+        m.insert("2>>", CmdChunk::stderr_append);
         m
     });
 
@@ -185,7 +222,7 @@ impl<'a> Iterator for CommandChunks<'a> {
             cmd_chunk_fn = match CMD_CHUNK_TYPES.get(cmd.as_str()) {
                 Some(f) => f,
                 None => {
-                    // we need to push the unknown chunk for further evaluation
+                    // we need to push the unknown token for further evaluation
                     cmd_tokens.push(cmd);
                     &(CmdChunk::exec as fn(Vec<String>) -> CmdChunk)
                 }
