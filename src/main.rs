@@ -2,12 +2,14 @@ use core::fmt;
 #[allow(unused_imports)]
 use std::io::{self, Write};
 use std::{
+    collections::HashMap,
     env,
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     iter::Peekable,
     os::unix::fs::PermissionsExt,
     path::{self, Path},
     process::{self, Command},
+    sync::LazyLock,
 };
 
 fn main() {
@@ -45,6 +47,7 @@ enum CmdChunk {
     CmdExec(Vec<String>),
     StdoutRedirect(Vec<String>),
     StderrRedirect(Vec<String>),
+    StdoutAppend(Vec<String>),
 }
 
 impl CmdChunk {
@@ -60,12 +63,50 @@ impl CmdChunk {
         CmdChunk::StderrRedirect(tokens)
     }
 
+    fn stdout_append(tokens: Vec<String>) -> CmdChunk {
+        CmdChunk::StdoutAppend(tokens)
+    }
+
     fn handle(&self, output: Option<CmdOutput>) -> Option<CmdOutput> {
         match &self {
             CmdChunk::CmdExec(tokens) => CmdChunk::handle_exec(tokens, output),
             CmdChunk::StdoutRedirect(tokens) => CmdChunk::handle_stdout_redirect(tokens, output),
             CmdChunk::StderrRedirect(tokens) => CmdChunk::handle_stderr_redirect(tokens, output),
+            CmdChunk::StdoutAppend(tokens) => CmdChunk::handle_stdout_append(tokens, output),
         }
+    }
+
+    fn handle_stdout_append(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
+        let mut tokens_it = tokens.iter();
+        if let Some(file) = tokens_it.next() {
+            let (mut append_file, exists) = match OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open((*file).clone())
+            {
+                Ok(file) => (file, false),
+                Err(_) => (
+                    OpenOptions::new()
+                        .append(true)
+                        .open((*file).clone())
+                        .unwrap(),
+                    true,
+                ),
+            };
+
+            if let Some(result) = output {
+                if !result.stdout.is_empty() {
+                    if exists {
+                        let _result = append_file.write(b"\n");
+                    }
+                    let _write_result = append_file.write(&result.stdout);
+                }
+
+                result.print_stderr();
+            }
+        }
+
+        None
     }
 
     fn handle_exec(tokens: &[String], _output: Option<CmdOutput>) -> Option<CmdOutput> {
@@ -119,36 +160,43 @@ impl CmdChunk {
 const DEFAULT_REDIRECT: &str = ">";
 const STDOUT_REDIRECT: &str = "1>";
 const STDERR_REDIRECT: &str = "2>";
+const STDOUT_APPEND: &str = "1>>";
+const DEFAULT_APPEND: &str = ">>";
+
+static CMD_CHUNK_TYPES: LazyLock<HashMap<&str, fn(Vec<String>) -> CmdChunk>> =
+    LazyLock::new(|| {
+        let mut m: HashMap<&str, fn(Vec<String>) -> CmdChunk> = HashMap::new();
+        m.insert(DEFAULT_REDIRECT, CmdChunk::stdout_redirect);
+        m.insert(STDOUT_REDIRECT, CmdChunk::stdout_redirect);
+        m.insert(STDERR_REDIRECT, CmdChunk::stderr_redirect);
+        m.insert(DEFAULT_APPEND, CmdChunk::stdout_append);
+        m.insert(STDOUT_APPEND, CmdChunk::stdout_append);
+        m
+    });
 
 impl<'a> Iterator for CommandChunks<'a> {
     type Item = CmdChunk;
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut cmd_tokens: Vec<String> = Vec::new();
-        let mut cmd_chunk_fn: fn(Vec<String>) -> CmdChunk = CmdChunk::exec;
+        let mut cmd_chunk_fn = &(CmdChunk::exec as fn(Vec<String>) -> CmdChunk);
 
-        match self.tokens.next() {
-            Some(cmd) if cmd.as_str() == DEFAULT_REDIRECT || cmd.as_str() == STDOUT_REDIRECT => {
-                cmd_chunk_fn = CmdChunk::stdout_redirect;
-            }
-            Some(cmd) if cmd.as_str() == STDERR_REDIRECT => {
-                cmd_chunk_fn = CmdChunk::stderr_redirect;
-            }
-            Some(cmd) => {
-                cmd_chunk_fn = CmdChunk::exec;
-                cmd_tokens.push(cmd);
-            }
-            None => {}
+        if let Some(cmd) = self.tokens.next() {
+            cmd_chunk_fn = match CMD_CHUNK_TYPES.get(cmd.as_str()) {
+                Some(f) => f,
+                None => {
+                    // we need to push the unknown chunk for further evaluation
+                    cmd_tokens.push(cmd);
+                    &(CmdChunk::exec as fn(Vec<String>) -> CmdChunk)
+                }
+            };
         }
 
         while let Some(token) = self.tokens.peek() {
-            match token.as_str() {
-                DEFAULT_REDIRECT | STDOUT_REDIRECT | STDERR_REDIRECT => {
-                    break;
-                }
-                _ => {
-                    cmd_tokens.push(self.tokens.next().expect("this should never happen"));
-                }
+            if CMD_CHUNK_TYPES.contains_key(&token.as_str()) {
+                break;
+            } else {
+                cmd_tokens.push(self.tokens.next().unwrap());
             }
         }
 
