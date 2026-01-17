@@ -118,19 +118,16 @@ impl CmdChunk {
     fn handle_stderr_append(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
         let mut tokens_it = tokens.iter();
         if let Some(file) = tokens_it.next() {
-            let (mut append_file, exists) = match OpenOptions::new()
+            let mut append_file = match OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .open((*file).clone())
             {
-                Ok(file) => (file, false),
-                Err(_) => (
-                    OpenOptions::new()
-                        .append(true)
-                        .open((*file).clone())
-                        .unwrap(),
-                    true,
-                ),
+                Ok(file) => file,
+                Err(_) => OpenOptions::new()
+                    .append(true)
+                    .open((*file).clone())
+                    .unwrap(),
             };
 
             if let Some(result) = output {
@@ -167,32 +164,27 @@ impl CmdChunk {
     }
 
     fn handle_stdout_redirect(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
-        let mut tokens_it = tokens.iter();
-        if let Some(file) = tokens_it.next() {
-            let mut redirect_file = File::create((*file).clone()).expect("creation failed");
-            if let Some(result) = output {
-                if !result.stdout.is_empty() {
-                    let _write_result = redirect_file.write_all(&result.stdout);
-                }
-
-                result.print_stderr();
-            }
-        }
-
-        None
+        Self::redirect_output(tokens, output, |o| &o.stdout, |o| o.print_stderr())
     }
 
     fn handle_stderr_redirect(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
-        let mut tokens_it = tokens.iter();
-        if let Some(file) = tokens_it.next() {
-            let mut redirect_file = File::create((*file).clone()).expect("creation failed");
-            if let Some(result) = output {
-                if !result.stderr.is_empty() {
-                    let _write_result = redirect_file.write_all(&result.stderr);
-                }
+        Self::redirect_output(tokens, output, |o| &o.stderr, |o| o.print_stdout())
+    }
 
-                result.print_stdout();
+    fn redirect_output(
+        tokens: &[String],
+        output: Option<CmdOutput>,
+        out_f: fn(&CmdOutput) -> &[u8],
+        print_f: fn(&CmdOutput),
+    ) -> Option<CmdOutput> {
+        let mut tokens_it = tokens.iter();
+        if let Some(file) = tokens_it.next() &&  let Some(result) = output {
+            let payload = out_f(&result);
+            if let Ok(mut f) = File::create((*file).clone()) && !payload.is_empty(){
+                let _write_result = f.write_all(payload);
             }
+
+            print_f(&result);
         }
 
         None
