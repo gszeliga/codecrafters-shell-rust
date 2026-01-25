@@ -68,6 +68,8 @@ impl Completer for MyHelper {
 
         // then we take a look at the $PATH
         candidates.append(&mut OsCmd::starts_with(partial_cmd));
+        // sorts candidate list
+        candidates.sort();
 
         let _ = (line, pos, ctx);
         Ok((0, candidates))
