@@ -208,6 +208,35 @@ impl<'a> OsCmd<'a> {
         }
     }
 
+    pub fn starts_with(partial_cmd_name: &'a str) -> Vec<String> {
+        match env::var("PATH") {
+            Ok(path) => env::split_paths(&path)
+                .map(|p| {
+                    let mut matches: Vec<String> = Vec::new();
+
+                    for path in fs::read_dir(p).unwrap() {
+                        if let Ok(cmd_path) = path {
+                            if let Ok(file_name) = cmd_path.file_name().into_string() {
+                                if file_name.starts_with(partial_cmd_name)
+                                    && Self::is_executable(&cmd_path.path())
+                                {
+                                    matches.push(file_name);
+                                }
+                            }
+                        }
+                    }
+
+                    matches
+                })
+                .reduce(|mut acc, mut v| {
+                    acc.append(&mut v);
+                    acc
+                })
+                .unwrap_or(vec![]),
+            Err(_) => vec![],
+        }
+    }
+
     fn is_executable(path: &Path) -> bool {
         if let Ok(metadata) = fs::metadata(path) {
             let mode = metadata.permissions().mode();

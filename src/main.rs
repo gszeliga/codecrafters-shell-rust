@@ -1,7 +1,7 @@
 mod cmd;
 mod tokenizer;
 
-use crate::cmd::cmdnative::BuiltInCmd;
+use crate::cmd::cmdnative::{BuiltInCmd, OsCmd};
 #[allow(unused_imports)]
 use crate::{
     cmd::{cmdchunks::CommandChunks, cmdnative::CmdOutput},
@@ -14,8 +14,8 @@ use rustyline::{
 
 fn main() {
     match new_readline() {
-        Ok(mut editor) => loop {
-            match editor.readline("$ ") {
+        Ok(mut term) => loop {
+            match term.readline("$ ") {
                 Ok(cmd) => {
                     let mut tokenizer = Tokenizer::new(cmd.trim());
                     let cmds = CommandChunks::from((&mut tokenizer).peekable());
@@ -56,14 +56,18 @@ impl Completer for MyHelper {
         pos: usize,
         ctx: &rustyline::Context<'_>,
     ) -> rustyline::Result<(usize, Vec<Self::Candidate>)> {
-        let partial = &line[..pos];
+        let partial_cmd = &line[..pos];
 
-        let candidates: Vec<String> = self
+        // it searches builtin cmd first
+        let mut candidates: Vec<String> = self
             .builtin
             .iter()
-            .filter(|b| b.starts_with(partial))
+            .filter(|b| b.starts_with(partial_cmd))
             .map(|s| (*s).clone())
             .collect();
+
+        // then we take a look at the $PATH
+        candidates.append(&mut OsCmd::starts_with(partial_cmd));
 
         let _ = (line, pos, ctx);
         Ok((0, candidates))
