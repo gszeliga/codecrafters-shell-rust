@@ -1,6 +1,8 @@
 mod cmd;
 mod tokenizer;
 
+use std::collections::HashSet;
+
 use crate::cmd::cmdnative::{BuiltInCmd, OsCmd};
 #[allow(unused_imports)]
 use crate::{
@@ -59,20 +61,30 @@ impl Completer for MyHelper {
         let partial_cmd = &line[..pos];
 
         // it searches builtin cmd first
-        let mut candidates: Vec<String> = self
-            .builtin
-            .iter()
-            .filter(|b| b.starts_with(partial_cmd))
-            .map(|s| (*s).clone())
-            .collect();
+        let mut candidates: HashSet<String> = HashSet::from_iter(
+            self.builtin
+                .iter()
+                .filter(|b| b.starts_with(partial_cmd))
+                .map(|s| (*s).clone()),
+        );
 
-        // then we take a look at the $PATH
-        candidates.append(&mut OsCmd::starts_with(partial_cmd));
-        // sorts candidate list
-        candidates.sort();
+        // then we take a look within $PATH
+        for candidate in OsCmd::starts_with(partial_cmd) {
+            candidates.insert(candidate);
+        }
+
+        let mut result = candidates.into_iter().collect::<Vec<String>>();
+
+        if result.len() == 1 {
+            // since we have a full match and can't mutate self within the 'update' fn :shrug:
+            let pos = result[0].len();
+            result[0].insert(pos, ' ');
+        } else {
+            result.sort();
+        }
 
         let _ = (line, pos, ctx);
-        Ok((0, candidates))
+        Ok((0, result))
     }
 
     fn update(
@@ -84,7 +96,7 @@ impl Completer for MyHelper {
     ) {
         let end = line.pos();
         line.replace(start..end, elected, cl);
-        line.insert(' ', 1, cl);
+        //line.insert(' ', 1, cl);
     }
 }
 
