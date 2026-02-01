@@ -1,10 +1,12 @@
 use core::fmt;
 use std::{
     env, fs,
-    io::{Stdin, Write},
+    io::{pipe, BufReader, Read, Stdin, Write},
     path::{self, Path},
     process::{self, Command, Stdio},
 };
+
+use std::io::BufRead;
 
 use std::os::unix::fs::PermissionsExt;
 
@@ -194,14 +196,33 @@ impl<'a> OsCmd<'a> {
                 }
             }
             None => {
-                let output = Command::new(self.command)
+                let child = Command::new(self.command)
                     .args(args)
-                    .output()
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
                     .expect("Command execution failed");
 
+                let mut stdout = child.stdout.unwrap();
+                let mut stderr = child.stderr.unwrap();
+
+                let reader = BufReader::new(&mut stdout);
+                let mut stdout_lines: Vec<u8> = Vec::new();
+
+                stdout.read_to_end(&mut stdout_lines);
+
+                // No EOF :/ blocks the whole thing
+                // for line in reader.lines() {
+                //     if let Ok(mut l) = line {
+                //         unsafe {
+                //             stdout_lines.append(l.as_mut_vec());
+                //         }
+                //     }
+                // }
+
                 CmdOutput {
-                    stdout: output.stdout,
-                    stderr: output.stderr,
+                    stdout: stdout_lines,
+                    stderr: vec![],
                 }
             }
         }
