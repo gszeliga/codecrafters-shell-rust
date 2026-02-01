@@ -1,8 +1,9 @@
 use core::fmt;
 use std::{
     env, fs,
+    io::{Stdin, Write},
     path::{self, Path},
-    process::{self, Command},
+    process::{self, Command, Stdio},
 };
 
 use std::os::unix::fs::PermissionsExt;
@@ -174,14 +175,35 @@ pub struct OsCmd<'a> {
 }
 
 impl<'a> OsCmd<'a> {
-    pub fn exec(&self, args: Vec<&String>) -> CmdOutput {
-        let output = Command::new(self.command)
-            .args(args)
-            .output()
-            .expect("Command execution failed");
-        CmdOutput {
-            stdout: output.stdout,
-            stderr: output.stderr,
+    pub fn exec(&self, args: Vec<&String>, pipeline: Option<Vec<u8>>) -> CmdOutput {
+        match pipeline {
+            Some(stdin) => {
+                let mut cmd = Command::new(self.command)
+                    .args(args)
+                    .stdin(Stdio::piped())
+                    .spawn()
+                    .expect("Command execution failed");
+
+                cmd.stdin.take().unwrap().write_all(&stdin).unwrap();
+
+                let output = cmd.wait_with_output().unwrap();
+
+                CmdOutput {
+                    stdout: output.stdout,
+                    stderr: output.stderr,
+                }
+            }
+            None => {
+                let output = Command::new(self.command)
+                    .args(args)
+                    .output()
+                    .expect("Command execution failed");
+
+                CmdOutput {
+                    stdout: output.stdout,
+                    stderr: output.stderr,
+                }
+            }
         }
     }
 

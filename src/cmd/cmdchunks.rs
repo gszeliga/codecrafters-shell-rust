@@ -28,6 +28,7 @@ pub enum CmdChunk {
     StderrRedirect(Vec<String>),
     StdoutAppend(Vec<String>),
     StderrAppend(Vec<String>),
+    Pipeline(Vec<String>),
 }
 
 impl CmdChunk {
@@ -51,14 +52,23 @@ impl CmdChunk {
         CmdChunk::StderrAppend(tokens)
     }
 
+    fn pipeline(tokens: Vec<String>) -> CmdChunk {
+        CmdChunk::Pipeline(tokens)
+    }
+
     pub fn handle(&self, output: Option<CmdOutput>) -> Option<CmdOutput> {
         match &self {
-            CmdChunk::CmdExec(tokens) => CmdChunk::handle_exec(tokens, output),
+            CmdChunk::CmdExec(tokens) => CmdChunk::handle_exec(tokens, None),
             CmdChunk::StdoutRedirect(tokens) => CmdChunk::handle_stdout_redirect(tokens, output),
             CmdChunk::StderrRedirect(tokens) => CmdChunk::handle_stderr_redirect(tokens, output),
             CmdChunk::StdoutAppend(tokens) => CmdChunk::handle_stdout_append(tokens, output),
             CmdChunk::StderrAppend(tokens) => CmdChunk::handle_stderr_append(tokens, output),
+            CmdChunk::Pipeline(tokens) => CmdChunk::handle_pipeline(tokens, output),
         }
+    }
+
+    fn handle_pipeline(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
+        CmdChunk::handle_exec(tokens, output)
     }
 
     fn handle_stdout_append(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
@@ -127,12 +137,12 @@ impl CmdChunk {
         None
     }
 
-    fn handle_exec(tokens: &[String], _output: Option<CmdOutput>) -> Option<CmdOutput> {
+    fn handle_exec(tokens: &[String], stdio: Option<CmdOutput>) -> Option<CmdOutput> {
         let mut tokens_it = tokens.iter();
 
         match BuiltInCmd::from(tokens_it.next()) {
             Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
-                Some(os_cmd) => Some(os_cmd.exec(tokens_it.collect())),
+                Some(os_cmd) => Some(os_cmd.exec(tokens_it.collect(), stdio.map(|v| v.stdout))),
                 None => Some(CmdOutput::stderr(
                     format!("{}: command not found", cmd).into_bytes(),
                 )),
@@ -179,6 +189,7 @@ static CMD_CHUNK_TYPES: LazyLock<HashMap<&str, fn(Vec<String>) -> CmdChunk>> =
         m.insert(">>", CmdChunk::stdout_append);
         m.insert("1>>", CmdChunk::stdout_append);
         m.insert("2>>", CmdChunk::stderr_append);
+        m.insert("|", CmdChunk::pipeline);
         m
     });
 
