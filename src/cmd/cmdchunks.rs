@@ -1,5 +1,7 @@
-use std::io::Write;
+use std::io::{pipe, Read, Write};
 
+use std::os::fd::OwnedFd;
+use std::process::ChildStderr;
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
@@ -67,8 +69,8 @@ impl CmdChunk {
         }
     }
 
-    fn handle_pipeline(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
-        CmdChunk::handle_exec(tokens, output)
+    fn handle_pipeline(tokens: &[String], stdio: Option<CmdOutput>) -> Option<CmdOutput> {
+        CmdChunk::handle_exec(tokens, stdio)
     }
 
     fn handle_stdout_append(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
@@ -89,12 +91,15 @@ impl CmdChunk {
                 ),
             };
 
-            if let Some(result) = output {
-                if !result.stdout.is_empty() {
+            if let Some(mut result) = output {
+                let mut stdout_str = String::new();
+                result.stdout.read_to_string(&mut stdout_str);
+
+                if !stdout_str.is_empty() {
                     if exists {
                         let _result = append_file.write(b"\n");
                     }
-                    let _write_result = append_file.write(&result.stdout);
+                    let _write_result = append_file.write(stdout_str.as_bytes());
                 }
 
                 result.print_stderr();
@@ -119,15 +124,17 @@ impl CmdChunk {
                     .unwrap(),
             };
 
-            if let Some(result) = output {
-                if !result.stderr.is_empty() {
+            if let Some(mut result) = output {
+                let mut stderr_str = String::new();
+                result.stderr.read_to_string(&mut stderr_str);
+
+                if (!stderr_str.is_empty()) {
                     if append_file.metadata().unwrap().len() > 0 {
-                        let stderr = String::from_utf8_lossy(&result.stderr);
-                        if !stderr.ends_with("\n") {
+                        if !stderr_str.ends_with("\n") {
                             let _result = append_file.write(b"\n");
                         }
                     }
-                    let _write_result = append_file.write(&result.stderr);
+                    let _write_result = append_file.write(stderr_str.as_bytes());
                 }
 
                 result.print_stdout();
@@ -142,10 +149,17 @@ impl CmdChunk {
 
         match BuiltInCmd::from(tokens_it.next()) {
             Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
-                Some(os_cmd) => Some(os_cmd.exec(tokens_it.collect(), stdio.map(|v| v.stdout))),
-                None => Some(CmdOutput::stderr(
-                    format!("{}: command not found", cmd).into_bytes(),
-                )),
+                Some(os_cmd) => Some(os_cmd.exec(tokens_it.collect(), stdio)),
+                None => {
+                    let stderr_str = format!("{}: command not found", cmd).into_bytes();
+                    if let Ok((reader, mut writer)) = pipe() {
+                        writer.write_all(&stderr_str);
+                        let stderr = ChildStderr::from(OwnedFd::from(reader));
+                        Some(CmdOutput::stderr(stderr))
+                    } else {
+                        None
+                    }
+                }
             },
             Some(cmd) => Some(cmd.handler()(tokens_it.collect())),
             _ => None,
@@ -153,27 +167,45 @@ impl CmdChunk {
     }
 
     fn handle_stdout_redirect(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
-        Self::redirect_output(tokens, output, |o| &o.stdout, |o| o.print_stderr())
+        Self::redirect_output(
+            tokens,
+            output,
+            |o| {
+                let mut stdout = String::new();
+                o.stdout.read_to_string(&mut stdout);
+                stdout
+            },
+            |o| o.print_stderr(),
+        )
     }
 
     fn handle_stderr_redirect(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
-        Self::redirect_output(tokens, output, |o| &o.stderr, |o| o.print_stdout())
+        Self::redirect_output(
+            tokens,
+            output,
+            |o| {
+                let mut stderr = String::new();
+                o.stderr.read_to_string(&mut stderr);
+                stderr
+            },
+            |o| o.print_stdout(),
+        )
     }
 
     fn redirect_output(
         tokens: &[String],
         output: Option<CmdOutput>,
-        out_f: fn(&CmdOutput) -> &[u8],
-        print_f: fn(&CmdOutput),
+        out_f: fn(&mut CmdOutput) -> String,
+        print_f: fn(&mut CmdOutput),
     ) -> Option<CmdOutput> {
         let mut tokens_it = tokens.iter();
-        if let Some(file) = tokens_it.next() &&  let Some(result) = output {
-            let payload = out_f(&result);
+        if let Some(file) = tokens_it.next() &&  let Some(mut result) = output {
+            let payload = out_f(&mut result);
             if let Ok(mut f) = File::create((*file).clone()) && !payload.is_empty(){
-                let _write_result = f.write_all(payload);
+                let _write_result = f.write_all(payload.as_bytes());
             }
 
-            print_f(&result);
+            print_f(&mut result);
         }
 
         None

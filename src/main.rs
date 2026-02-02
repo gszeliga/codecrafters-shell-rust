@@ -23,7 +23,7 @@ fn main() {
                     let output: Option<CmdOutput> =
                         cmds.fold(None, |output, chunk| chunk.handle(output));
 
-                    if let Some(cmd) = output {
+                    if let Some(mut cmd) = output {
                         cmd.print_stdout();
                         cmd.print_stderr();
                     }
