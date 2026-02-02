@@ -19,10 +19,25 @@ fn main() {
                 Ok(cmd) => {
                     let mut tokenizer = Tokenizer::new(cmd.trim());
                     let cmds = CommandChunks::from((&mut tokenizer).peekable());
+                    let chunks: Vec<_> = cmds.collect();
 
+                    let last_is_terminal = chunks
+                        .last()
+                        .map(|c| c.is_terminal_output())
+                        .unwrap_or(false);
+
+                    let chunk_count = chunks.len();
                     let output: Option<CmdOutput> =
-                        cmds.fold(None, |output, chunk| chunk.handle(output));
+                        chunks
+                            .into_iter()
+                            .enumerate()
+                            .fold(None, |output, (idx, chunk)| {
+                                let is_last = idx == chunk_count - 1;
+                                let terminal = is_last && last_is_terminal;
+                                chunk.handle(output, terminal)
+                            });
 
+                    // builtin cmd will need this
                     if let Some(mut cmd) = output {
                         cmd.print_stdout();
                         cmd.print_stderr();

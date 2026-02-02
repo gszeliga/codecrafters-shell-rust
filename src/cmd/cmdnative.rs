@@ -4,7 +4,7 @@ use std::{
     io::{pipe, BufReader, Read, Stdin, Write},
     os::fd::OwnedFd,
     path::{self, Path},
-    process::{self, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
+    process::{self, Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
 };
 
 use std::io::BufRead;
@@ -27,15 +27,18 @@ pub enum BuiltInCmd<'a> {
 pub struct CmdOutput {
     pub stdout: ChildStdout,
     pub stderr: ChildStderr,
+    pub child: Option<Child>,
 }
 
 fn stderr_empty() -> ChildStderr {
-    let (reader, mut writer) = pipe().unwrap();
+    let (reader, writer) = pipe().unwrap();
+    drop(writer);
     ChildStderr::from(OwnedFd::from(reader))
 }
 
 fn stdout_empty() -> ChildStdout {
-    let (reader, mut writer) = pipe().unwrap();
+    let (reader, writer) = pipe().unwrap();
+    drop(writer);
     ChildStdout::from(OwnedFd::from(reader))
 }
 
@@ -44,6 +47,7 @@ impl CmdOutput {
         CmdOutput {
             stdout: stdout_empty(),
             stderr: stderr_empty(),
+            child: None,
         }
     }
 
@@ -51,6 +55,7 @@ impl CmdOutput {
         CmdOutput {
             stdout: v,
             stderr: stderr_empty(),
+            child: None,
         }
     }
 
@@ -58,6 +63,13 @@ impl CmdOutput {
         CmdOutput {
             stdout: stdout_empty(),
             stderr: v,
+            child: None,
+        }
+    }
+
+    pub fn wait_child(&mut self) {
+        if let Some(ref mut child) = self.child {
+            let _ = child.wait();
         }
     }
 
@@ -144,7 +156,8 @@ impl<'a> BuiltInCmd<'a> {
             .join(" ");
 
         if let Ok((reader, mut writer)) = pipe() {
-            writer.write_all(&stdout.into_bytes());
+            let _ = writer.write_all(&stdout.into_bytes());
+            drop(writer); // Close write end before wrapping reader
             let stdout = ChildStdout::from(OwnedFd::from(reader));
             CmdOutput::stdout(stdout)
         } else {
@@ -156,7 +169,8 @@ impl<'a> BuiltInCmd<'a> {
         if let Ok(pwd) = env::current_dir() {
             let pwd_str = format!("{}", pwd.display()).into_bytes();
             if let Ok((reader, mut writer)) = pipe() {
-                writer.write_all(&pwd_str);
+                let _ = writer.write_all(&pwd_str);
+                drop(writer);
                 let stdout = ChildStdout::from(OwnedFd::from(reader));
                 CmdOutput::stdout(stdout)
             } else {
@@ -179,7 +193,8 @@ impl<'a> BuiltInCmd<'a> {
                 let err_str = format!("cd: {}: No such file or directory", path.display()).into_bytes();
 
                 if let Ok((reader, mut writer)) = pipe() {
-                    writer.write_all(&err_str);
+                    let _ = writer.write_all(&err_str);
+                    drop(writer);
                     let stderr = ChildStderr::from(OwnedFd::from(reader));
                     CmdOutput::stderr(stderr)
                 } else {
@@ -198,7 +213,8 @@ impl<'a> BuiltInCmd<'a> {
                     let type_str = format!("{} is {}", cmd, os_cmd.as_string()).into_bytes();
 
                     if let Ok((reader, mut writer)) = pipe() {
-                        writer.write_all(&type_str);
+                        let _ = writer.write_all(&type_str);
+                        drop(writer);
                         let stdout = ChildStdout::from(OwnedFd::from(reader));
                         CmdOutput::stdout(stdout)
                     } else {
@@ -209,7 +225,8 @@ impl<'a> BuiltInCmd<'a> {
                     let type_err_str = format!("{} not found", cmd).into_bytes();
 
                     if let Ok((reader, mut writer)) = pipe() {
-                        writer.write_all(&type_err_str);
+                        let _ = writer.write_all(&type_err_str);
+                        drop(writer);
                         let stderr = ChildStderr::from(OwnedFd::from(reader));
                         CmdOutput::stderr(stderr)
                     } else {
@@ -221,7 +238,8 @@ impl<'a> BuiltInCmd<'a> {
                 let shell_str = format!("{} is a shell builtin", cmd).into_bytes();
 
                 if let Ok((reader, mut writer)) = pipe() {
-                    writer.write_all(&shell_str);
+                    let _ = writer.write_all(&shell_str);
+                    drop(writer);
                     let stdout = ChildStdout::from(OwnedFd::from(reader));
                     CmdOutput::stdout(stdout)
                 } else {
@@ -240,56 +258,97 @@ pub struct OsCmd<'a> {
 }
 
 impl<'a> OsCmd<'a> {
-    pub fn exec(&self, args: Vec<&String>, pipeline: Option<CmdOutput>) -> CmdOutput {
-        match pipeline {
-            Some(mut stdio) => {
-                let child = Command::new(self.command)
-                    .args(args)
-                    .stdin(Stdio::from(stdio.stdout))
-                    .stdout(Stdio::piped())
-                    .spawn()
-                    .expect("Command execution failed");
+    pub fn exec(
+        &self,
+        args: Vec<&String>,
+        pipeline: Option<CmdOutput>,
+        terminal: bool,
+    ) -> Option<CmdOutput> {
+        if terminal {
+            // Terminal output: capture stdout to detect trailing newline
+            let (stdin, mut prev_child) = match pipeline {
+                Some(p) => (Stdio::from(p.stdout), p.child),
+                None => (Stdio::inherit(), None),
+            };
 
-                // cmd.stdin.take().unwrap().write_all(&stdin).unwrap();
+            let mut child = Command::new(self.command)
+                .args(args)
+                .stdin(stdin)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .expect("Command execution failed");
 
-                // let output = cmd.wait_with_output().unwrap();
+            // Read and print stdout, tracking if it ends with newline
+            use std::io::{Read, Write};
+            let mut last_byte = None;
+            if let Some(ref mut stdout) = child.stdout {
+                let mut buffer = [0u8; 4096];
+                while let Ok(n) = stdout.read(&mut buffer) {
+                    if n == 0 {
+                        break;
+                    }
+                    let _ = std::io::stdout().write_all(&buffer[..n]);
+                    last_byte = Some(buffer[n - 1]);
+                }
+                let _ = std::io::stdout().flush();
+            }
 
-                let mut stdout = child.stdout.unwrap_or_else(|| stdout_empty());
-                let mut stderr = child.stderr.unwrap_or_else(|| stderr_empty());
+            let _ = child.wait();
 
-                CmdOutput {
-                    stdout: stdout,
-                    stderr: stderr,
+            // Add newline if output didn't end with one
+            if let Some(b) = last_byte {
+                if b != b'\n' {
+                    println!();
                 }
             }
-            None => {
-                let child = Command::new(self.command)
-                    .args(args)
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .expect("Command execution failed");
 
-                let mut stdout = child.stdout.unwrap_or_else(|| stdout_empty());
-                let mut stderr = child.stderr.unwrap_or_else(|| stderr_empty());
+            // Wait for upstream pipeline process after terminal command finishes
+            if let Some(ref mut prev) = prev_child {
+                let _ = prev.wait();
+            }
 
-                // let reader = BufReader::new(&mut stdout);
-                // let mut stdout_lines: Vec<u8> = Vec::new();
+            None
+        } else {
+            match pipeline {
+                Some(p) => {
+                    let mut child = Command::new(self.command)
+                        .args(args)
+                        .stdin(Stdio::from(p.stdout))
+                        .stdout(Stdio::piped())
+                        .spawn()
+                        .expect("Command execution failed");
 
-                // stdout.read_to_end(&mut stdout_lines);
+                    let stdout = child.stdout.take().unwrap_or_else(stdout_empty);
+                    let stderr = child.stderr.take().unwrap_or_else(stderr_empty);
 
-                // No EOF :/ blocks the whole thing
-                // for line in reader.lines() {
-                //     if let Ok(mut l) = line {
-                //         unsafe {
-                //             stdout_lines.append(l.as_mut_vec());
-                //         }
-                //     }
-                // }
+                    // Wait for the previous child before passing this one along
+                    if let Some(mut prev) = p.child {
+                        let _ = prev.wait();
+                    }
 
-                CmdOutput {
-                    stdout: stdout,
-                    stderr: stderr,
+                    Some(CmdOutput {
+                        stdout,
+                        stderr,
+                        child: Some(child),
+                    })
+                }
+                None => {
+                    let mut child = Command::new(self.command)
+                        .args(args)
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .spawn()
+                        .expect("Command execution failed");
+
+                    let stdout = child.stdout.take().unwrap_or_else(stdout_empty);
+                    let stderr = child.stderr.take().unwrap_or_else(stderr_empty);
+
+                    Some(CmdOutput {
+                        stdout,
+                        stderr,
+                        child: Some(child),
+                    })
                 }
             }
         }

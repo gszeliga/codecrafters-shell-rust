@@ -58,19 +58,27 @@ impl CmdChunk {
         CmdChunk::Pipeline(tokens)
     }
 
-    pub fn handle(&self, output: Option<CmdOutput>) -> Option<CmdOutput> {
+    pub fn is_terminal_output(&self) -> bool {
+        matches!(self, CmdChunk::CmdExec(_) | CmdChunk::Pipeline(_))
+    }
+
+    pub fn handle(&self, output: Option<CmdOutput>, terminal: bool) -> Option<CmdOutput> {
         match &self {
-            CmdChunk::CmdExec(tokens) => CmdChunk::handle_exec(tokens, None),
+            CmdChunk::CmdExec(tokens) => CmdChunk::handle_exec(tokens, None, terminal),
             CmdChunk::StdoutRedirect(tokens) => CmdChunk::handle_stdout_redirect(tokens, output),
             CmdChunk::StderrRedirect(tokens) => CmdChunk::handle_stderr_redirect(tokens, output),
             CmdChunk::StdoutAppend(tokens) => CmdChunk::handle_stdout_append(tokens, output),
             CmdChunk::StderrAppend(tokens) => CmdChunk::handle_stderr_append(tokens, output),
-            CmdChunk::Pipeline(tokens) => CmdChunk::handle_pipeline(tokens, output),
+            CmdChunk::Pipeline(tokens) => CmdChunk::handle_pipeline(tokens, output, terminal),
         }
     }
 
-    fn handle_pipeline(tokens: &[String], stdio: Option<CmdOutput>) -> Option<CmdOutput> {
-        CmdChunk::handle_exec(tokens, stdio)
+    fn handle_pipeline(
+        tokens: &[String],
+        stdio: Option<CmdOutput>,
+        terminal: bool,
+    ) -> Option<CmdOutput> {
+        CmdChunk::handle_exec(tokens, stdio, terminal)
     }
 
     fn handle_stdout_append(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
@@ -92,14 +100,15 @@ impl CmdChunk {
             };
 
             if let Some(mut result) = output {
-                let mut stdout_str = String::new();
-                result.stdout.read_to_string(&mut stdout_str);
+                let mut stdout_str = Vec::new();
+                let bytes = result.stdout.read_to_end(&mut stdout_str);
 
-                if !stdout_str.is_empty() {
+                if let Ok(size) = bytes && size > 0 {
                     if exists {
-                        let _result = append_file.write(b"\n");
+                        let _ = append_file.write(b"\n");
                     }
-                    let _write_result = append_file.write(stdout_str.as_bytes());
+                    let _ = append_file.write(&stdout_str);
+                    let _ = append_file.flush();
                 }
 
                 result.print_stderr();
@@ -144,16 +153,21 @@ impl CmdChunk {
         None
     }
 
-    fn handle_exec(tokens: &[String], stdio: Option<CmdOutput>) -> Option<CmdOutput> {
+    fn handle_exec(
+        tokens: &[String],
+        stdio: Option<CmdOutput>,
+        terminal: bool,
+    ) -> Option<CmdOutput> {
         let mut tokens_it = tokens.iter();
 
         match BuiltInCmd::from(tokens_it.next()) {
             Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
-                Some(os_cmd) => Some(os_cmd.exec(tokens_it.collect(), stdio)),
+                Some(os_cmd) => os_cmd.exec(tokens_it.collect(), stdio, terminal),
                 None => {
                     let stderr_str = format!("{}: command not found", cmd).into_bytes();
                     if let Ok((reader, mut writer)) = pipe() {
-                        writer.write_all(&stderr_str);
+                        let _ = writer.write_all(&stderr_str);
+                        drop(writer);
                         let stderr = ChildStderr::from(OwnedFd::from(reader));
                         Some(CmdOutput::stderr(stderr))
                     } else {
