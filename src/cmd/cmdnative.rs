@@ -19,6 +19,7 @@ pub enum BuiltInCmd<'a> {
     Type,
     Pwd,
     Cd,
+    History,
     Unknown(&'a String),
 }
 
@@ -149,6 +150,7 @@ impl<'a> fmt::Display for BuiltInCmd<'a> {
             BuiltInCmd::Type => write!(f, "type"),
             BuiltInCmd::Pwd => write!(f, "pwd"),
             BuiltInCmd::Cd => write!(f, "cd"),
+            BuiltInCmd::History => write!(f, "history"),
             BuiltInCmd::Unknown(_) => write!(f, "unknown"),
         }
     }
@@ -163,6 +165,7 @@ impl<'a> BuiltInCmd<'a> {
                 "type" => Some(BuiltInCmd::Type),
                 "pwd" => Some(BuiltInCmd::Pwd),
                 "cd" => Some(BuiltInCmd::Cd),
+                "history" => Some(BuiltInCmd::History),
                 _ => Some(BuiltInCmd::Unknown(s)),
             },
             _ => None,
