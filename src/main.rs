@@ -8,7 +8,7 @@ use crate::autocomplete::new_autocomplete;
 
 #[allow(unused_imports)]
 use crate::{
-    cmd::{cmdchunks::CommandChunks, cmdnative::CmdOutput},
+    cmd::{cmdchunks::CommandChunks, cmdnative::CmdStdio},
     tokenizer::Tokenizer,
 };
 
@@ -27,7 +27,7 @@ fn main() {
                         .unwrap_or(false);
 
                     let chunk_count = chunks.len();
-                    let output: Option<CmdOutput> =
+                    let output: Option<CmdStdio> =
                         chunks
                             .into_iter()
                             .enumerate()

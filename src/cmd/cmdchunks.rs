@@ -1,7 +1,5 @@
-use std::io::{pipe, Read, Write};
+use std::io::{Read, Write};
 
-use std::os::fd::OwnedFd;
-use std::process::ChildStderr;
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
@@ -11,7 +9,7 @@ use std::{
 
 use crate::cmd::cmdnative::BuiltInCmdHandler;
 use crate::cmd::cmdnative::{BuiltInCmd, OsCmd};
-use crate::{cmd::cmdnative::CmdOutput, tokenizer::Tokenizer};
+use crate::{cmd::cmdnative::CmdStdio, tokenizer::Tokenizer};
 
 pub struct CommandChunks<'a> {
     tokens: Peekable<&'a mut Tokenizer<'a>>,
@@ -62,7 +60,7 @@ impl CmdChunk {
         matches!(self, CmdChunk::CmdExec(_) | CmdChunk::Pipeline(_))
     }
 
-    pub fn handle(&self, output: Option<CmdOutput>, terminal: bool) -> Option<CmdOutput> {
+    pub fn handle(&self, output: Option<CmdStdio>, terminal: bool) -> Option<CmdStdio> {
         match &self {
             CmdChunk::CmdExec(tokens) => CmdChunk::handle_exec(tokens, None, terminal),
             CmdChunk::StdoutRedirect(tokens) => CmdChunk::handle_stdout_redirect(tokens, output),
@@ -75,13 +73,13 @@ impl CmdChunk {
 
     fn handle_pipeline(
         tokens: &[String],
-        stdio: Option<CmdOutput>,
+        stdio: Option<CmdStdio>,
         terminal: bool,
-    ) -> Option<CmdOutput> {
+    ) -> Option<CmdStdio> {
         CmdChunk::handle_exec(tokens, stdio, terminal)
     }
 
-    fn handle_stdout_append(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
+    fn handle_stdout_append(tokens: &[String], output: Option<CmdStdio>) -> Option<CmdStdio> {
         let mut tokens_it = tokens.iter();
         if let Some(file) = tokens_it.next() {
             let (mut append_file, exists) = match OpenOptions::new()
@@ -118,7 +116,7 @@ impl CmdChunk {
         None
     }
 
-    fn handle_stderr_append(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
+    fn handle_stderr_append(tokens: &[String], output: Option<CmdStdio>) -> Option<CmdStdio> {
         let mut tokens_it = tokens.iter();
         if let Some(file) = tokens_it.next() {
             let mut append_file = match OpenOptions::new()
@@ -135,9 +133,9 @@ impl CmdChunk {
 
             if let Some(mut result) = output {
                 let mut stderr_str = String::new();
-                result.stderr.read_to_string(&mut stderr_str);
+                let bytes = result.stderr.read_to_string(&mut stderr_str);
 
-                if (!stderr_str.is_empty()) {
+                if let Ok(size) = bytes && size > 0 {
                     if append_file.metadata().unwrap().len() > 0 {
                         if !stderr_str.ends_with("\n") {
                             let _result = append_file.write(b"\n");
@@ -153,11 +151,7 @@ impl CmdChunk {
         None
     }
 
-    fn handle_exec(
-        tokens: &[String],
-        stdio: Option<CmdOutput>,
-        terminal: bool,
-    ) -> Option<CmdOutput> {
+    fn handle_exec(tokens: &[String], stdio: Option<CmdStdio>, terminal: bool) -> Option<CmdStdio> {
         let mut tokens_it = tokens.iter();
 
         match BuiltInCmd::from(tokens_it.next()) {
@@ -165,14 +159,7 @@ impl CmdChunk {
                 Some(os_cmd) => os_cmd.exec(tokens_it.collect(), stdio, terminal),
                 None => {
                     let stderr_str = format!("{}: command not found", cmd).into_bytes();
-                    if let Ok((reader, mut writer)) = pipe() {
-                        let _ = writer.write_all(&stderr_str);
-                        drop(writer);
-                        let stderr = ChildStderr::from(OwnedFd::from(reader));
-                        Some(CmdOutput::stderr(stderr))
-                    } else {
-                        None
-                    }
+                    Some(CmdStdio::stderr(&stderr_str))
                 }
             },
             Some(cmd) => Some(cmd.handler()(tokens_it.collect())),
@@ -180,26 +167,26 @@ impl CmdChunk {
         }
     }
 
-    fn handle_stdout_redirect(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
+    fn handle_stdout_redirect(tokens: &[String], output: Option<CmdStdio>) -> Option<CmdStdio> {
         Self::redirect_output(
             tokens,
             output,
             |o| {
                 let mut stdout = String::new();
-                o.stdout.read_to_string(&mut stdout);
+                let _ = o.stdout.read_to_string(&mut stdout);
                 stdout
             },
             |o| o.print_stderr(),
         )
     }
 
-    fn handle_stderr_redirect(tokens: &[String], output: Option<CmdOutput>) -> Option<CmdOutput> {
+    fn handle_stderr_redirect(tokens: &[String], output: Option<CmdStdio>) -> Option<CmdStdio> {
         Self::redirect_output(
             tokens,
             output,
             |o| {
                 let mut stderr = String::new();
-                o.stderr.read_to_string(&mut stderr);
+                let _ = o.stderr.read_to_string(&mut stderr);
                 stderr
             },
             |o| o.print_stdout(),
@@ -208,10 +195,10 @@ impl CmdChunk {
 
     fn redirect_output(
         tokens: &[String],
-        output: Option<CmdOutput>,
-        out_f: fn(&mut CmdOutput) -> String,
-        print_f: fn(&mut CmdOutput),
-    ) -> Option<CmdOutput> {
+        output: Option<CmdStdio>,
+        out_f: fn(&mut CmdStdio) -> String,
+        print_f: fn(&mut CmdStdio),
+    ) -> Option<CmdStdio> {
         let mut tokens_it = tokens.iter();
         if let Some(file) = tokens_it.next() &&  let Some(mut result) = output {
             let payload = out_f(&mut result);
@@ -261,6 +248,7 @@ impl<'a> Iterator for CommandChunks<'a> {
             if CMD_CHUNK_TYPES.contains_key(&token.as_str()) {
                 break;
             } else {
+                // collects 'params' until the next chunk
                 cmd_tokens.push(self.tokens.next().unwrap());
             }
         }
