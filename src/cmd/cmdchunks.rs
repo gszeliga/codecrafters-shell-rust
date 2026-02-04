@@ -82,19 +82,16 @@ impl CmdChunk {
     fn handle_stdout_append(tokens: &[String], output: Option<CmdStdio>) -> Option<CmdStdio> {
         let mut tokens_it = tokens.iter();
         if let Some(file) = tokens_it.next() {
-            let (mut append_file, exists) = match OpenOptions::new()
+            let mut append_file = match OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .open((*file).clone())
             {
-                Ok(file) => (file, false),
-                Err(_) => (
-                    OpenOptions::new()
-                        .append(true)
-                        .open((*file).clone())
-                        .unwrap(),
-                    true,
-                ),
+                Ok(file) => file,
+                Err(_) => OpenOptions::new()
+                    .append(true)
+                    .open((*file).clone())
+                    .unwrap(),
             };
 
             if let Some(mut result) = output {
@@ -102,9 +99,6 @@ impl CmdChunk {
                 let bytes = result.stdout.read_to_end(&mut stdout_str);
 
                 if let Ok(size) = bytes && size > 0 {
-                    if exists {
-                        let _ = append_file.write(b"\n");
-                    }
                     let _ = append_file.write(&stdout_str);
                     let _ = append_file.flush();
                 }

@@ -68,7 +68,7 @@ impl CmdStdio {
     pub fn stdout(s: &Vec<u8>) -> CmdStdio {
         if let Ok((reader, mut writer)) = pipe() {
             let _ = writer.write_all(s);
-            drop(writer);
+            drop(writer); // EOF
             let stdout = ChildStdout::from(OwnedFd::from(reader));
             CmdStdio::stdout_only(stdout)
         } else {
@@ -79,9 +79,9 @@ impl CmdStdio {
     pub fn stderr(s: &Vec<u8>) -> CmdStdio {
         if let Ok((reader, mut writer)) = pipe() {
             let _ = writer.write_all(s);
-            drop(writer);
-            let stdout = ChildStderr::from(OwnedFd::from(reader));
-            CmdStdio::stderr_only(stdout)
+            drop(writer); // EOF
+            let stderr = ChildStderr::from(OwnedFd::from(reader));
+            CmdStdio::stderr_only(stderr)
         } else {
             CmdStdio::empty()
         }
@@ -174,11 +174,14 @@ impl<'a> BuiltInCmd<'a> {
     }
 
     fn handle_echo(tokens: Vec<&String>) -> CmdStdio {
-        let stdout = tokens
+        let mut stdout = tokens
             .iter()
             .map(|v| (**v).to_string())
             .collect::<Vec<String>>()
             .join(" ");
+
+        // echo always ends with newline
+        stdout = format!("{}\n", stdout);
 
         CmdStdio::stdout(&stdout.into_bytes())
     }
