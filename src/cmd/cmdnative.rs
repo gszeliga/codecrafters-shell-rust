@@ -1,7 +1,7 @@
 use core::fmt;
 use std::{
     env, fs,
-    io::{pipe, Read, Write},
+    io::{pipe, PipeWriter, Read, Write},
     os::fd::OwnedFd,
     path::{self, Path},
     process::{self, Child, ChildStderr, ChildStdout, Command, Stdio},
@@ -77,6 +77,17 @@ impl CmdStdio {
         }
     }
 
+    pub fn write_stdout(f: fn(&PipeWriter)) -> CmdStdio {
+        if let Ok((reader, writer)) = pipe() {
+            f(&writer);
+            drop(writer); // EOF
+            let stdout = ChildStdout::from(OwnedFd::from(reader));
+            CmdStdio::stdout_only(stdout)
+        } else {
+            CmdStdio::empty()
+        }
+    }
+
     pub fn stderr(s: &Vec<u8>) -> CmdStdio {
         if let Ok((reader, mut writer)) = pipe() {
             let _ = writer.write_all(s);
@@ -137,6 +148,7 @@ impl<'a> BuiltInCmdHandler for BuiltInCmd<'a> {
             BuiltInCmd::Pwd => BuiltInCmd::handle_pwd,
             BuiltInCmd::Cd => BuiltInCmd::handle_cd,
             BuiltInCmd::Type => BuiltInCmd::handle_type,
+            BuiltInCmd::History => BuiltInCmd::handle_history,
             _ => panic!("Undefined handler"),
         }
     }
@@ -233,6 +245,20 @@ impl<'a> BuiltInCmd<'a> {
             }
             None => CmdStdio::empty(),
         }
+    }
+
+    fn handle_history(tokens: Vec<&String>) -> CmdStdio {
+        use crate::history::History;
+        let mut output = String::new();
+
+        for (idx, line) in History::list().iter().enumerate() {
+            if idx + 1 > 1 {
+                output = format! {"{}\n", output};
+            }
+            output = format!("{}{:>5}  {}", output, idx + 1, line);
+        }
+
+        CmdStdio::stdout(&output.into_bytes())
     }
 }
 

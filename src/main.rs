@@ -1,10 +1,11 @@
 mod autocomplete;
 mod cmd;
+mod history;
 mod tokenizer;
 
 use rustyline::error::ReadlineError;
 
-use crate::autocomplete::new_autocomplete;
+use crate::{autocomplete::new_autocomplete, history::History};
 
 #[allow(unused_imports)]
 use crate::{
@@ -17,6 +18,9 @@ fn main() {
         Ok(mut term) => loop {
             match term.readline("$ ") {
                 Ok(cmd) => {
+                    // save up history
+                    History::push(cmd.clone());
+
                     let mut tokenizer = Tokenizer::new(cmd.trim());
                     let cmds = CommandChunks::from((&mut tokenizer).peekable());
                     let chunks: Vec<_> = cmds.collect();
@@ -31,16 +35,16 @@ fn main() {
                         chunks
                             .into_iter()
                             .enumerate()
-                            .fold(None, |output, (idx, chunk)| {
+                            .fold(None, |stdio, (idx, chunk)| {
                                 let is_last = idx == chunk_count - 1;
                                 let terminal = is_last && last_is_terminal;
-                                chunk.handle(output, terminal)
+                                chunk.handle(stdio, terminal)
                             });
 
                     // builtin cmd will need this
-                    if let Some(mut cmd) = output {
-                        cmd.print_stdout();
-                        cmd.print_stderr();
+                    if let Some(mut stdio) = output {
+                        stdio.print_stdout();
+                        stdio.print_stderr();
                     }
                 }
                 Err(ReadlineError::Interrupted) => {
