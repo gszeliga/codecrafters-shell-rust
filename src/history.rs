@@ -8,25 +8,25 @@ pub struct History {}
 
 impl History {
     fn read_fd() -> io::Result<File> {
-        if let Some(mut home) = env::home_dir() {
-            home.push(".my_history");
-            File::open(home.as_path())
+        if let Some(mut history_path) = env::home_dir() {
+            history_path.push(".my_history");
+            File::open(history_path.as_path())
         } else {
             io::Result::Err(io::Error::other("history error"))
         }
     }
 
     fn write_fd() -> io::Result<File> {
-        if let Some(mut home) = env::home_dir() {
-            home.push(".my_history");
+        if let Some(mut history_path) = env::home_dir() {
+            history_path.push(".my_history");
 
             match OpenOptions::new()
                 .create_new(true)
                 .write(true)
-                .open(home.as_path())
+                .open(history_path.as_path())
             {
                 Ok(file) => Ok(file),
-                Err(_) => OpenOptions::new().append(true).open(home.as_path()),
+                Err(_) => OpenOptions::new().append(true).open(history_path.as_path()),
             }
         } else {
             io::Result::Err(io::Error::other("history error"))

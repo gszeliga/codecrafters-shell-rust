@@ -67,19 +67,17 @@ impl CmdStdio {
     }
 
     pub fn stdout(s: &Vec<u8>) -> CmdStdio {
-        if let Ok((reader, mut writer)) = pipe() {
+        Self::stdout_raw(|writer| {
             let _ = writer.write_all(s);
-            drop(writer); // EOF
-            let stdout = ChildStdout::from(OwnedFd::from(reader));
-            CmdStdio::stdout_only(stdout)
-        } else {
-            CmdStdio::empty()
-        }
+        })
     }
 
-    pub fn write_stdout(f: fn(&PipeWriter)) -> CmdStdio {
-        if let Ok((reader, writer)) = pipe() {
-            f(&writer);
+    pub fn stdout_raw<F>(f: F) -> CmdStdio
+    where
+        F: Fn(&mut PipeWriter),
+    {
+        if let Ok((reader, mut writer)) = pipe() {
+            f(&mut writer);
             drop(writer); // EOF
             let stdout = ChildStdout::from(OwnedFd::from(reader));
             CmdStdio::stdout_only(stdout)
@@ -247,18 +245,16 @@ impl<'a> BuiltInCmd<'a> {
         }
     }
 
-    fn handle_history(tokens: Vec<&String>) -> CmdStdio {
-        use crate::history::History;
-        let mut output = String::new();
-
-        for (idx, line) in History::list().iter().enumerate() {
-            if idx + 1 > 1 {
-                output = format! {"{}\n", output};
+    fn handle_history(_tokens: Vec<&String>) -> CmdStdio {
+        CmdStdio::stdout_raw(|writer| {
+            use crate::history::History;
+            for (idx, line) in History::list().iter().enumerate() {
+                if idx + 1 > 1 {
+                    let _ = writer.write(b"\n");
+                }
+                let _ = writer.write_all(format!("{:>5}  {}", idx + 1, line).as_bytes());
             }
-            output = format!("{}{:>5}  {}", output, idx + 1, line);
-        }
-
-        CmdStdio::stdout(&output.into_bytes())
+        })
     }
 }
 
@@ -272,12 +268,12 @@ impl<'a> OsCmd<'a> {
     pub fn exec(
         &self,
         args: Vec<&String>,
-        pipeline: Option<CmdStdio>,
+        stdio: Option<CmdStdio>,
         terminal: bool,
     ) -> Option<CmdStdio> {
         if terminal {
             // Terminal output: capture stdout to detect trailing newline
-            let (stdin, mut prev_child) = match pipeline {
+            let (stdin, mut prev_child) = match stdio {
                 Some(cmd_stdio) => (Stdio::from(cmd_stdio.stdout), cmd_stdio.child),
                 None => (Stdio::inherit(), None),
             };
@@ -321,7 +317,7 @@ impl<'a> OsCmd<'a> {
 
             None
         } else {
-            match pipeline {
+            match stdio {
                 Some(cmd_stdio) => {
                     let child = Command::new(self.command)
                         .args(args)
