@@ -63,7 +63,7 @@ impl CmdChunk {
         CmdChunk::Pipeline(tokens)
     }
 
-    pub fn is_terminal_output(&self) -> bool {
+    pub fn is_stdout_writer(&self) -> bool {
         matches!(self, CmdChunk::CmdExec(_) | CmdChunk::Pipeline(_))
     }
 

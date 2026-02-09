@@ -27,11 +27,6 @@ fn main() {
                     let cmds = CommandChunks::from((&mut tokenizer).peekable());
                     let chunks: Vec<_> = cmds.collect();
 
-                    let last_is_terminal = chunks
-                        .last()
-                        .map(|c| c.is_terminal_output())
-                        .unwrap_or(false);
-
                     let chunk_count = chunks.len();
                     let output: Option<CmdStdio> =
                         chunks
@@ -39,7 +34,7 @@ fn main() {
                             .enumerate()
                             .fold(None, |stdio, (idx, chunk)| {
                                 let is_last = idx == chunk_count - 1;
-                                let terminal = is_last && last_is_terminal;
+                                let terminal = is_last && chunk.is_stdout_writer();
                                 chunk.handle(CmdCtx {
                                     stdio,
                                     history: &history,
