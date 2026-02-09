@@ -5,7 +5,7 @@ mod tokenizer;
 
 use rustyline::error::ReadlineError;
 
-use crate::{autocomplete::new_autocomplete, history::History};
+use crate::{autocomplete::new_autocomplete, cmd::cmdchunks::CmdCtx, history::History};
 
 #[allow(unused_imports)]
 use crate::{
@@ -14,12 +14,14 @@ use crate::{
 };
 
 fn main() {
+    let mut history = History::new();
+
     match new_autocomplete() {
         Ok(mut term) => loop {
             match term.readline("$ ") {
                 Ok(cmd) => {
                     // save up history
-                    History::push(cmd.clone());
+                    history.push(cmd.clone());
 
                     let mut tokenizer = Tokenizer::new(cmd.trim());
                     let cmds = CommandChunks::from((&mut tokenizer).peekable());
@@ -38,7 +40,11 @@ fn main() {
                             .fold(None, |stdio, (idx, chunk)| {
                                 let is_last = idx == chunk_count - 1;
                                 let terminal = is_last && last_is_terminal;
-                                chunk.handle(stdio, terminal)
+                                chunk.handle(CmdCtx {
+                                    stdio,
+                                    history: &history,
+                                    terminal,
+                                })
                             });
 
                     // builtin cmd will need this

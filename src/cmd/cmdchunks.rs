@@ -9,6 +9,7 @@ use std::{
 
 use crate::cmd::cmdnative::BuiltInCmdHandler;
 use crate::cmd::cmdnative::{BuiltInCmd, OsCmd};
+use crate::history::History;
 use crate::{cmd::cmdnative::CmdStdio, tokenizer::Tokenizer};
 
 pub struct CommandChunks<'a> {
@@ -29,6 +30,12 @@ pub enum CmdChunk {
     StdoutAppend(Vec<String>),
     StderrAppend(Vec<String>),
     Pipeline(Vec<String>),
+}
+
+pub struct CmdCtx<'a> {
+    pub stdio: Option<CmdStdio>,
+    pub history: &'a History,
+    pub terminal: bool,
 }
 
 impl CmdChunk {
@@ -60,26 +67,22 @@ impl CmdChunk {
         matches!(self, CmdChunk::CmdExec(_) | CmdChunk::Pipeline(_))
     }
 
-    pub fn handle(&self, output: Option<CmdStdio>, terminal: bool) -> Option<CmdStdio> {
+    pub fn handle(&self, ctx: CmdCtx) -> Option<CmdStdio> {
         match &self {
-            CmdChunk::CmdExec(tokens) => CmdChunk::handle_exec(tokens, None, terminal),
-            CmdChunk::StdoutRedirect(tokens) => CmdChunk::handle_stdout_redirect(tokens, output),
-            CmdChunk::StderrRedirect(tokens) => CmdChunk::handle_stderr_redirect(tokens, output),
-            CmdChunk::StdoutAppend(tokens) => CmdChunk::handle_stdout_append(tokens, output),
-            CmdChunk::StderrAppend(tokens) => CmdChunk::handle_stderr_append(tokens, output),
-            CmdChunk::Pipeline(tokens) => CmdChunk::handle_pipeline(tokens, output, terminal),
+            CmdChunk::CmdExec(tokens) => CmdChunk::handle_exec(tokens, ctx),
+            CmdChunk::StdoutRedirect(tokens) => CmdChunk::handle_stdout_redirect(tokens, ctx),
+            CmdChunk::StderrRedirect(tokens) => CmdChunk::handle_stderr_redirect(tokens, ctx),
+            CmdChunk::StdoutAppend(tokens) => CmdChunk::handle_stdout_append(tokens, ctx),
+            CmdChunk::StderrAppend(tokens) => CmdChunk::handle_stderr_append(tokens, ctx),
+            CmdChunk::Pipeline(tokens) => CmdChunk::handle_pipeline(tokens, ctx),
         }
     }
 
-    fn handle_pipeline(
-        tokens: &[String],
-        stdio: Option<CmdStdio>,
-        terminal: bool,
-    ) -> Option<CmdStdio> {
-        CmdChunk::handle_exec(tokens, stdio, terminal)
+    fn handle_pipeline(tokens: &[String], ctx: CmdCtx) -> Option<CmdStdio> {
+        CmdChunk::handle_exec(tokens, ctx)
     }
 
-    fn handle_stdout_append(tokens: &[String], output: Option<CmdStdio>) -> Option<CmdStdio> {
+    fn handle_stdout_append(tokens: &[String], ctx: CmdCtx) -> Option<CmdStdio> {
         let mut tokens_it = tokens.iter();
         if let Some(file) = tokens_it.next() {
             let mut append_file = match OpenOptions::new()
@@ -94,23 +97,23 @@ impl CmdChunk {
                     .unwrap(),
             };
 
-            if let Some(mut result) = output {
+            if let Some(mut stdio) = ctx.stdio {
                 let mut stdout_str = Vec::new();
-                let bytes = result.stdout.read_to_end(&mut stdout_str);
+                let bytes = stdio.stdout.read_to_end(&mut stdout_str);
 
                 if let Ok(size) = bytes && size > 0 {
                     let _ = append_file.write(&stdout_str);
                     let _ = append_file.flush();
                 }
 
-                result.print_stderr();
+                stdio.print_stderr();
             }
         }
 
         None
     }
 
-    fn handle_stderr_append(tokens: &[String], output: Option<CmdStdio>) -> Option<CmdStdio> {
+    fn handle_stderr_append(tokens: &[String], ctx: CmdCtx) -> Option<CmdStdio> {
         let mut tokens_it = tokens.iter();
         if let Some(file) = tokens_it.next() {
             let mut append_file = match OpenOptions::new()
@@ -125,9 +128,9 @@ impl CmdChunk {
                     .unwrap(),
             };
 
-            if let Some(mut result) = output {
+            if let Some(mut stdio) = ctx.stdio {
                 let mut stderr_str = String::new();
-                let bytes = result.stderr.read_to_string(&mut stderr_str);
+                let bytes = stdio.stderr.read_to_string(&mut stderr_str);
 
                 if let Ok(size) = bytes && size > 0 {
                     if append_file.metadata().unwrap().len() > 0 {
@@ -138,33 +141,33 @@ impl CmdChunk {
                     let _write_result = append_file.write(stderr_str.as_bytes());
                 }
 
-                result.print_stdout();
+                stdio.print_stdout();
             }
         }
 
         None
     }
 
-    fn handle_exec(tokens: &[String], stdio: Option<CmdStdio>, terminal: bool) -> Option<CmdStdio> {
+    fn handle_exec(tokens: &[String], ctx: CmdCtx) -> Option<CmdStdio> {
         let mut tokens_it = tokens.iter();
 
         match BuiltInCmd::from(tokens_it.next()) {
             Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
-                Some(os_cmd) => os_cmd.exec(tokens_it.collect(), stdio, terminal),
+                Some(os_cmd) => os_cmd.exec(tokens_it.collect(), ctx.stdio, ctx.terminal),
                 None => {
                     let stderr_str = format!("{}: command not found", cmd).into_bytes();
                     Some(CmdStdio::stderr(&stderr_str))
                 }
             },
-            Some(cmd) => Some(cmd.handler()(tokens_it.collect())),
+            Some(cmd) => Some(cmd.handler()(tokens_it.collect(), ctx.history)),
             _ => None,
         }
     }
 
-    fn handle_stdout_redirect(tokens: &[String], output: Option<CmdStdio>) -> Option<CmdStdio> {
+    fn handle_stdout_redirect(tokens: &[String], ctx: CmdCtx) -> Option<CmdStdio> {
         Self::redirect_output(
             tokens,
-            output,
+            ctx.stdio,
             |o| {
                 let mut stdout = String::new();
                 let _ = o.stdout.read_to_string(&mut stdout);
@@ -174,10 +177,10 @@ impl CmdChunk {
         )
     }
 
-    fn handle_stderr_redirect(tokens: &[String], output: Option<CmdStdio>) -> Option<CmdStdio> {
+    fn handle_stderr_redirect(tokens: &[String], ctx: CmdCtx) -> Option<CmdStdio> {
         Self::redirect_output(
             tokens,
-            output,
+            ctx.stdio,
             |o| {
                 let mut stderr = String::new();
                 let _ = o.stderr.read_to_string(&mut stderr);

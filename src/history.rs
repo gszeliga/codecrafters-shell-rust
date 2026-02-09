@@ -1,12 +1,20 @@
 use std::{
     env,
     fs::{File, OpenOptions},
-    io::{self, BufRead, BufReader, Write},
+    io::{self},
 };
 
-pub struct History {}
+pub struct History {
+    entries: Vec<String>,
+}
 
 impl History {
+    pub fn new() -> History {
+        History {
+            entries: Vec::new(),
+        }
+    }
+
     fn read_fd() -> io::Result<File> {
         if let Some(mut history_path) = env::home_dir() {
             history_path.push(".my_history");
@@ -33,20 +41,52 @@ impl History {
         }
     }
 
-    pub fn push(cmd: String) {
-        if let Ok(mut history_file) = Self::write_fd() {
-            writeln!(history_file, "{}", cmd).unwrap();
-        }
+    pub fn push(&mut self, cmd: String) {
+        self.entries.push(cmd);
+
+        // if let Ok(mut history_file) = Self::write_fd() {
+        //     writeln!(history_file, "{}", cmd).unwrap();
+        // }
     }
 
-    pub fn list() -> Vec<String> {
+    pub fn list(&self, limit: usize) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
-        if let Ok(history_file) = Self::read_fd() {
-            for line in BufReader::new(history_file).lines().map_while(Result::ok) {
-                lines.push(line);
-            }
+        let mut take_last_n = 0;
+
+        // take last N
+        if limit > 0 {
+            take_last_n = self.entries.len() - limit;
+        }
+
+        let mut idx = take_last_n + 1;
+
+        for line in self.entries[take_last_n..].iter() {
+            lines.push(format!("{:>5}  {}", idx, line));
+            idx += 1;
         }
 
         lines
+
+        // let mut lines: Vec<String> = Vec::new();
+        // if let Ok(history_file) = Self::read_fd() {
+        //     let entries: Vec<String> = BufReader::new(history_file)
+        //         .lines()
+        //         .map_while(Result::ok)
+        //         .collect();
+
+        //     let mut take_from = 0;
+        //     if limit > 0 {
+        //         take_from = entries.len() - limit;
+        //     }
+
+        //     for (idx, line) in entries.iter().enumerate() {
+        //         if idx >= take_from {
+        //             let l = format!("{:>5}  {}", idx + 1, line);
+        //             lines.push(l);
+        //         }
+        //     }
+        // }
+
+        // lines
     }
 }
