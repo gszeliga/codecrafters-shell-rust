@@ -14,15 +14,12 @@ use crate::{
 };
 
 fn main() {
-    let mut history = History::new();
-
     match new_autocomplete() {
         Ok(mut term) => loop {
             match term.readline("$ ") {
                 Ok(cmd) => {
-                    // save up history
-                    history.push(cmd.clone());
-
+                    // save up history. this allows piggy-backing on rustline natigation features
+                    let _ = term.add_history_entry(cmd.as_str());
                     let mut tokenizer = Tokenizer::new(cmd.trim());
                     let cmds = CommandChunks::from((&mut tokenizer).peekable());
                     let chunks: Vec<_> = cmds.collect();
@@ -37,7 +34,7 @@ fn main() {
                                 let terminal = is_last && chunk.is_stdout_writer();
                                 chunk.handle(CmdCtx {
                                     stdio,
-                                    history: &history,
+                                    history: &History::wrap(term.history().into_iter()),
                                     terminal,
                                 })
                             });

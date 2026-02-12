@@ -1,17 +1,18 @@
 use std::{
+    collections::vec_deque::Iter,
     env,
     fs::{File, OpenOptions},
     io::{self},
 };
 
-pub struct History {
-    entries: Vec<String>,
+pub struct History<'a> {
+    entries: Vec<&'a String>,
 }
 
-impl History {
-    pub fn new() -> History {
+impl<'a> History<'a> {
+    pub fn wrap(v: Iter<String>) -> History {
         History {
-            entries: Vec::new(),
+            entries: v.collect(), // FIXME make it lazy
         }
     }
 
@@ -41,13 +42,13 @@ impl History {
         }
     }
 
-    pub fn push(&mut self, cmd: String) {
-        self.entries.push(cmd);
+    // pub fn push(&mut self, cmd: String) {
+    //     self.entries.push(cmd);
 
-        // if let Ok(mut history_file) = Self::write_fd() {
-        //     writeln!(history_file, "{}", cmd).unwrap();
-        // }
-    }
+    //     // if let Ok(mut history_file) = Self::write_fd() {
+    //     //     writeln!(history_file, "{}", cmd).unwrap();
+    //     // }
+    // }
 
     pub fn list(&self, limit: usize) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
