@@ -254,8 +254,12 @@ impl<'a> BuiltInCmd<'a> {
 
             // Do we need to load a history from file?
             if tokens.len() == 2 {
-                if "-r".eq(*tokens.first().unwrap()) {
+                let param = *tokens.first().unwrap();
+                if "-r".eq(param) {
                     history.load(tokens.get(1).unwrap());
+                    return;
+                } else if "-w".eq(param) {
+                    history.write(tokens.get(1).unwrap());
                     return;
                 }
             }

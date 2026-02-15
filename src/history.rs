@@ -1,8 +1,7 @@
 use std::{
-    collections::{btree_map::Entry, vec_deque::Iter},
     env,
     fs::{File, OpenOptions},
-    io::{self, BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader, Read, Write},
     path::Path,
 };
 
@@ -13,10 +12,8 @@ pub struct History<'a> {
 }
 
 impl<'a> History<'a> {
-    pub fn wrap(v: &'a mut FileHistory) -> History {
-        History {
-            fh: v, // FIXME make it lazy
-        }
+    pub fn wrap(fh: &'a mut FileHistory) -> History {
+        History { fh }
     }
 
     fn read_fd() -> io::Result<File> {
@@ -28,33 +25,23 @@ impl<'a> History<'a> {
         }
     }
 
-    fn write_fd() -> io::Result<File> {
-        if let Some(mut history_path) = env::home_dir() {
-            history_path.push(".my_history");
-
-            match OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(history_path.as_path())
-            {
-                Ok(file) => Ok(file),
-                Err(_) => OpenOptions::new().append(true).open(history_path.as_path()),
-            }
-        } else {
-            io::Result::Err(io::Error::other("history error"))
+    fn write_fd(path: &Path) -> io::Result<File> {
+        match OpenOptions::new().create_new(true).write(true).open(path) {
+            Ok(file) => Ok(file),
+            Err(_) => OpenOptions::new().append(true).open(path),
         }
     }
 
-    // pub fn push(&mut self, cmd: String) {
-    //     self.entries.push(cmd);
-
-    //     // if let Ok(mut history_file) = Self::write_fd() {
-    //     //     writeln!(history_file, "{}", cmd).unwrap();
-    //     // }
-    // }
-
     pub fn load(&mut self, path: &String) {
         let _ = self.fh.load(Path::new(path));
+    }
+
+    pub fn write(&mut self, path: &String) {
+        if let Ok(mut history_file) = Self::write_fd(Path::new(path)) {
+            for h in self.fh.iter() {
+                let _ = writeln!(history_file, "{}", h);
+            }
+        }
     }
 
     pub fn list(&self, limit: usize) -> Vec<String> {
