@@ -252,7 +252,7 @@ impl<'a> BuiltInCmd<'a> {
         CmdStdio::stdout_raw(|writer| {
             let mut limit = 0;
 
-            // Do we need to load a history from file?
+            // Do we need to load/write a history from file?
             if tokens.len() == 2 {
                 let param = *tokens.first().unwrap();
                 if "-r".eq(param) {
@@ -260,6 +260,9 @@ impl<'a> BuiltInCmd<'a> {
                     return;
                 } else if "-w".eq(param) {
                     history.write(tokens.get(1).unwrap());
+                    return;
+                } else if "-a".eq(param) {
+                    history.append(tokens.get(1).unwrap());
                     return;
                 }
             }

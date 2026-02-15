@@ -12,7 +12,7 @@ pub struct History<'a> {
 }
 
 impl<'a> History<'a> {
-    pub fn wrap(fh: &'a mut FileHistory) -> History {
+    pub fn wrap(fh: &'a mut FileHistory) -> History<'a> {
         History { fh }
     }
 
@@ -36,7 +36,14 @@ impl<'a> History<'a> {
         let _ = self.fh.load(Path::new(path));
     }
 
+    pub fn append(&mut self, path: &String) {
+        // rustyline writes a version as first line. That screws everything up
+        self.write(path);
+        let _ = self.fh.clear(); // flush mem history once done writting
+    }
+
     pub fn write(&mut self, path: &String) {
+        // rustyline writes a version as first line. That screws everything up. That's why we need to do our own thing
         if let Ok(mut history_file) = Self::write_fd(Path::new(path)) {
             for h in self.fh.iter() {
                 let _ = writeln!(history_file, "{}", h);
