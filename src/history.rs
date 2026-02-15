@@ -1,18 +1,21 @@
 use std::{
-    collections::vec_deque::Iter,
+    collections::{btree_map::Entry, vec_deque::Iter},
     env,
     fs::{File, OpenOptions},
-    io::{self},
+    io::{self, BufRead, BufReader, Read},
+    path::Path,
 };
 
+use rustyline::history::{FileHistory, History as RlHistory};
+
 pub struct History<'a> {
-    entries: Vec<&'a String>,
+    fh: &'a mut FileHistory,
 }
 
 impl<'a> History<'a> {
-    pub fn wrap(v: Iter<String>) -> History {
+    pub fn wrap(v: &'a mut FileHistory) -> History {
         History {
-            entries: v.collect(), // FIXME make it lazy
+            fh: v, // FIXME make it lazy
         }
     }
 
@@ -50,18 +53,23 @@ impl<'a> History<'a> {
     //     // }
     // }
 
+    pub fn load(&mut self, path: &String) {
+        let _ = self.fh.load(Path::new(path));
+    }
+
     pub fn list(&self, limit: usize) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
         let mut take_last_n = 0;
+        let entries: Vec<&String> = self.fh.iter().collect();
 
         // take last N
         if limit > 0 {
-            take_last_n = self.entries.len() - limit;
+            take_last_n = entries.len() - limit;
         }
 
         let mut idx = take_last_n + 1;
 
-        for line in self.entries[take_last_n..].iter() {
+        for line in entries[take_last_n..].iter() {
             lines.push(format!("{:>5}  {}", idx, line));
             idx += 1;
         }

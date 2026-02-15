@@ -34,7 +34,7 @@ pub enum CmdChunk {
 
 pub struct CmdCtx<'a> {
     pub stdio: Option<CmdStdio>,
-    pub history: &'a History<'a>,
+    pub history: &'a mut History<'a>,
     pub terminal: bool,
 }
 

@@ -34,7 +34,7 @@ fn main() {
                                 let terminal = is_last && chunk.is_stdout_writer();
                                 chunk.handle(CmdCtx {
                                     stdio,
-                                    history: &History::wrap(term.history().into_iter()),
+                                    history: &mut History::wrap(term.history_mut()),
                                     terminal,
                                 })
                             });

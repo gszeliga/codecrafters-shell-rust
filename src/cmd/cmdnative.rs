@@ -13,7 +13,7 @@ use std::os::unix::fs::PermissionsExt;
 use crate::history::History;
 
 pub trait BuiltInCmdHandler {
-    fn handler(&self) -> fn(Vec<&String>, history: &History) -> CmdStdio;
+    fn handler(&self) -> fn(Vec<&String>, history: &mut History) -> CmdStdio;
 }
 
 pub enum BuiltInCmd<'a> {
@@ -75,9 +75,9 @@ impl CmdStdio {
         })
     }
 
-    pub fn stdout_raw<F>(f: F) -> CmdStdio
+    pub fn stdout_raw<F>(mut f: F) -> CmdStdio
     where
-        F: Fn(&mut PipeWriter),
+        F: FnMut(&mut PipeWriter),
     {
         if let Ok((reader, mut writer)) = pipe() {
             f(&mut writer);
@@ -142,7 +142,7 @@ impl CmdStdio {
 }
 
 impl<'a> BuiltInCmdHandler for BuiltInCmd<'a> {
-    fn handler(&self) -> fn(Vec<&String>, history: &History) -> CmdStdio {
+    fn handler(&self) -> fn(Vec<&String>, history: &mut History) -> CmdStdio {
         match self {
             BuiltInCmd::Exit => BuiltInCmd::handle_exit,
             BuiltInCmd::Echo => BuiltInCmd::handle_echo,
@@ -185,11 +185,11 @@ impl<'a> BuiltInCmd<'a> {
         }
     }
 
-    fn handle_exit(_: Vec<&String>, _history: &History) -> CmdStdio {
+    fn handle_exit(_: Vec<&String>, _history: &mut History) -> CmdStdio {
         process::exit(0);
     }
 
-    fn handle_echo(tokens: Vec<&String>, _history: &History) -> CmdStdio {
+    fn handle_echo(tokens: Vec<&String>, _history: &mut History) -> CmdStdio {
         let mut stdout = tokens
             .iter()
             .map(|v| (**v).to_string())
@@ -202,7 +202,7 @@ impl<'a> BuiltInCmd<'a> {
         CmdStdio::stdout(&stdout.into_bytes())
     }
 
-    fn handle_pwd(_: Vec<&String>, _history: &History) -> CmdStdio {
+    fn handle_pwd(_: Vec<&String>, _history: &mut History) -> CmdStdio {
         if let Ok(pwd) = env::current_dir() {
             let pwd_str = format!("{}", pwd.display()).into_bytes();
             CmdStdio::stdout(&pwd_str)
@@ -211,7 +211,7 @@ impl<'a> BuiltInCmd<'a> {
         }
     }
 
-    fn handle_cd(tokens: Vec<&String>, _history: &History) -> CmdStdio {
+    fn handle_cd(tokens: Vec<&String>, _history: &mut History) -> CmdStdio {
         if let Some(path) = tokens.first().map(Path::new) {
             if path.eq("~") && let Some(home) = env::home_dir() {
                 env::set_current_dir(home).expect("Failed to set home");
@@ -228,7 +228,7 @@ impl<'a> BuiltInCmd<'a> {
         }
     }
 
-    fn handle_type(tokens: Vec<&String>, _history: &History) -> CmdStdio {
+    fn handle_type(tokens: Vec<&String>, _history: &mut History) -> CmdStdio {
         match BuiltInCmd::from(Option::map(tokens.first(), |v| *v)) {
             Some(BuiltInCmd::Unknown(cmd)) => match OsCmd::from(cmd) {
                 Some(os_cmd) => {
@@ -248,11 +248,20 @@ impl<'a> BuiltInCmd<'a> {
         }
     }
 
-    fn handle_history(tokens: Vec<&String>, history: &History) -> CmdStdio {
+    fn handle_history(tokens: Vec<&String>, history: &mut History) -> CmdStdio {
         CmdStdio::stdout_raw(|writer| {
             let mut limit = 0;
 
-            if let Some(limit_param) = tokens.first() {
+            // Do we need to load a history from file?
+            if tokens.len() == 2 {
+                if "-r".eq(*tokens.first().unwrap()) {
+                    history.load(tokens.get(1).unwrap());
+                    return;
+                }
+            }
+
+            // Otherwise, it's just a listing command
+            if tokens.len() == 1 && let Some(limit_param) = tokens.first() {
                 if let Ok(l) = limit_param.parse::<usize>() {
                     limit = l;
                 }
