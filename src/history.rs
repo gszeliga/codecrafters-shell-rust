@@ -1,6 +1,6 @@
 use std::{
     env,
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, BufRead, BufReader, Read, Write},
     path::Path,
 };
@@ -17,9 +17,8 @@ impl<'a> History<'a> {
     }
 
     fn read_fd() -> io::Result<File> {
-        if let Some(mut history_path) = env::home_dir() {
-            history_path.push(".my_history");
-            File::open(history_path.as_path())
+        if let Ok(history_path) = env::var("HISTFILE") {
+            File::open(history_path)
         } else {
             io::Result::Err(io::Error::other("history error"))
         }
@@ -39,7 +38,31 @@ impl<'a> History<'a> {
     pub fn flush_to_disk(&mut self) {
         // if HISTFILE is present, then we flush mem history to disk
         if let Ok(file) = env::var("HISTFILE") {
-            self.append(&file);
+            let history_path = Path::new(&file);
+            match self.fh.save(history_path) {
+                Ok(_) => {
+                    // here comes the nasty hack to reuse rustyline behaviour :)
+                    let file = OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(history_path)
+                        .expect("no history file");
+
+                    // while removing the versioning (V2) from the first line :'()
+                    let lines = format!(
+                        "{}\n",
+                        BufReader::new(file)
+                            .lines()
+                            .skip(1)
+                            .map(|x| x.unwrap())
+                            .collect::<Vec<String>>()
+                            .join("\n")
+                    );
+
+                    fs::write(history_path, lines).expect("Can't write");
+                }
+                Err(_) => {}
+            }
         }
     }
 
