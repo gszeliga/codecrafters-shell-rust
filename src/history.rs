@@ -59,7 +59,7 @@ impl<'a> History<'a> {
                             .join("\n")
                     );
 
-                    fs::write(history_path, lines).expect("Can't write");
+                    fs::write(history_path, lines).expect("Can't write history");
                 }
                 Err(_) => {}
             }

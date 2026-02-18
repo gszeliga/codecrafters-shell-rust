@@ -87,7 +87,7 @@ pub fn new_autocomplete() -> Result<Editor<AutoCompleteHelper, FileHistory>, Rea
     let mut rl = Editor::with_config(config)?;
     rl.set_helper(Some(h));
 
-    // if HISTFILE is present, the we load it
+    // if HISTFILE is present, then we load it
     if let Ok(file) = env::var("HISTFILE") {
         let _ = rl.load_history(&file);
     }
