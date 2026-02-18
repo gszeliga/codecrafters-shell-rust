@@ -10,6 +10,8 @@ use std::{
 
 use std::os::unix::fs::PermissionsExt;
 
+use rustyline::history;
+
 use crate::history::History;
 
 pub trait BuiltInCmdHandler {
@@ -185,7 +187,8 @@ impl<'a> BuiltInCmd<'a> {
         }
     }
 
-    fn handle_exit(_: Vec<&String>, _history: &mut History) -> CmdStdio {
+    fn handle_exit(_: Vec<&String>, history: &mut History) -> CmdStdio {
+        history.flush_to_disk();
         process::exit(0);
     }
 

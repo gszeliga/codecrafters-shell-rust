@@ -36,6 +36,13 @@ impl<'a> History<'a> {
         let _ = self.fh.load(Path::new(path));
     }
 
+    pub fn flush_to_disk(&mut self) {
+        // if HISTFILE is present, then we flush mem history to disk
+        if let Ok(file) = env::var("HISTFILE") {
+            self.append(&file);
+        }
+    }
+
     pub fn append(&mut self, path: &String) {
         // rustyline writes a version as first line. That screws everything up
         self.write(path);
